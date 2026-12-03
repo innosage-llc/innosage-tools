@@ -58,6 +58,11 @@ const tools = [
       "Rebuild a reference image with your chosen agent, edit its scene, and export reusable projects and PNGs locally.",
   },
   {
+    name: "Text to QR Code",
+    path: "/qrcode",
+    description: "Send plain text from your browser to your phone with a scan.",
+  },
+  {
     name: "URL to QR Code",
     path: "/url-to-qrcode",
     description:
@@ -262,6 +267,22 @@ export default function ToolsIndexPage() {
                 Keep the design, change the story. Use your chosen vision agent
                 to rebuild an image, review editable proposals, and save
                 reusable projects and PNGs locally.
+              </p>
+              <div className="flex items-center text-sm font-medium text-zinc-900 group-hover:text-orange-600 transition-colors">
+                Launch Tool <ArrowRight size={16} className="ml-2" />
+              </div>
+            </div>
+          </Link>
+          <Link href="/qrcode" className="group">
+            <div className="bg-white border border-zinc-200 rounded-2xl p-6 hover:shadow-md hover:border-zinc-300 transition-all h-full flex flex-col">
+              <div className="w-12 h-12 bg-orange-100 rounded-xl flex items-center justify-center mb-4 group-hover:scale-110 transition-transform">
+                <QrCode className="text-orange-600" size={24} />
+              </div>
+              <h3 className="text-xl font-bold text-zinc-900 mb-2">
+                Text to QR Code
+              </h3>
+              <p className="text-zinc-500 mb-6 flex-1">
+                Send plain text from your browser to your phone with a scan.
               </p>
               <div className="flex items-center text-sm font-medium text-zinc-900 group-hover:text-orange-600 transition-colors">
                 Launch Tool <ArrowRight size={16} className="ml-2" />
