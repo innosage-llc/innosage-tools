@@ -71,3 +71,24 @@ InnoSage DevTools is maintained by [InnoSage LLC](https://innosage.co), a two-pe
 ## License
 
 InnoSage DevTools is available under the [MIT License](LICENSE).
+
+### Text to QR Code
+
+Open `/tools/qrcode`, paste text, and scan the QR with your phone. Pasting
+does not upload or store the text. To prefill, append URL-encoded text, for
+example `/tools/qrcode/123abc` (or `/qrcode/123abc` on the Pages host).
+Direct URLs can be logged and saved in history, so only use them for
+non-sensitive text. Use `encodeURIComponent(text)` for reserved characters.
+
+After installing the locked dependencies (the native gate also prepares the
+BYOS and Worker dependencies), run the real-browser QR round-trip check:
+
+```sh
+npm run build
+npx --no-install wrangler pages dev out --ip 127.0.0.1 --port 8797
+# In a second terminal:
+node --test scripts/qrcode-browser.test.mjs
+```
+
+Set `QR_TEST_CHROME_CHANNEL=chrome` to use installed Chrome if Playwright's
+bundled Chromium isn't installed.

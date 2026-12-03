@@ -1,3 +1,6 @@
 # Preserve Next.js /tools links on direct Pages preview URLs.
 /tools /index.html 200
+# Keep the original address for client-side text prefill.
+/tools/qrcode/* /qrcode 200
+/qrcode/* /qrcode 200
 /tools/* /:splat 200

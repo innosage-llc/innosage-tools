@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { Hammer, ArrowLeft } from 'lucide-react';
 
-export const ToolsLayout = ({ children }: { children: React.ReactNode }) => {
+export const ToolsLayout = ({ children, compactDesktop = false }: { children: React.ReactNode; compactDesktop?: boolean }) => {
     return (
         <div className="min-h-screen flex flex-col bg-white text-zinc-900 font-sans">
             <header className="border-b border-zinc-200 sticky top-0 bg-white/80 backdrop-blur z-50 print:hidden">
@@ -34,11 +34,11 @@ export const ToolsLayout = ({ children }: { children: React.ReactNode }) => {
                 </div>
             </header>
 
-            <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 print:p-0 print:max-w-none">
+            <main className={`flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 print:p-0 print:max-w-none ${compactDesktop ? "md:[@media(max-height:900px)]:py-4" : ""}`}>
                 {children}
             </main>
 
-            <footer className="border-t border-zinc-200 py-12 bg-zinc-50 print:hidden">
+            <footer className={`border-t border-zinc-200 py-12 bg-zinc-50 print:hidden ${compactDesktop ? "md:[@media(max-height:900px)]:py-4" : ""}`}>
                 <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col md:flex-row justify-between items-center gap-4">
                     <div className="text-sm text-zinc-500">
                         © {new Date().getFullYear()} InnoSage LLC. Open Source Tools for Developers.
