@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { ToolsLayout } from "@/components/ToolsLayout";
 import { TextQr } from "./text-qr";
 
 export const metadata: Metadata = {
@@ -11,9 +10,5 @@ export const metadata: Metadata = {
 };
 
 export default function QrcodePage() {
-  return (
-    <ToolsLayout>
-      <TextQr />
-    </ToolsLayout>
-  );
+  return <TextQr />;
 }
