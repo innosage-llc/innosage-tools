@@ -20,7 +20,7 @@ export default function SourcePage() {
         <section className="space-y-3 border-t border-zinc-200 pt-6" aria-labelledby="processing-heading">
           <h2 id="processing-heading" className="text-xl font-semibold">What stays on your device</h2>
           <p className="text-zinc-700">Local tools process your text and files in your browser. The site loads app assets, including the bundled media processor when needed. Optional agent connections use the network when you choose to connect.</p>
-          <p className="text-zinc-700">A hosted visit also involves the web provider. See the <a href="https://innosage.co/privacy" className="text-zinc-900 underline underline-offset-4">privacy policy</a> for hosting and analytics details.</p>
+          <p className="text-zinc-700">Cloudflare serves the site and processes request data such as IP addresses, requested URLs and browser details for delivery and security. See the <a href="https://innosage.co/privacy" className="text-zinc-900 underline underline-offset-4">privacy policy</a> for details.</p>
         </section>
       </div>
     </ToolsLayout>

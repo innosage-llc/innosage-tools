@@ -1,4 +1,3 @@
-import Link from 'next/link';
 import { Hammer, ArrowLeft } from 'lucide-react';
 
 export const ToolsLayout = ({ children, compactDesktop = false }: { children: React.ReactNode; compactDesktop?: boolean }) => {
@@ -12,10 +11,10 @@ export const ToolsLayout = ({ children, compactDesktop = false }: { children: Re
                             <span className="text-sm font-medium">Back to InnoSage</span>
                         </a>
                         <div className="h-4 w-px bg-zinc-300 mx-2" />
-                        <Link href="/" className="flex items-center gap-2 font-bold text-lg text-zinc-900">
+                        <a href="/tools" className="flex items-center gap-2 font-bold text-lg text-zinc-900">
                             <Hammer size={20} className="text-orange-500" />
                             <span>DevTools</span>
-                        </Link>
+                        </a>
                     </div>
                     <nav className="flex items-center gap-4">
                         <a
@@ -45,7 +44,7 @@ export const ToolsLayout = ({ children, compactDesktop = false }: { children: Re
                     </div>
                     <div className="flex gap-6 text-sm font-medium">
                         <a href="https://innosage.co" className="text-zinc-600 hover:text-orange-500">Home</a>
-                        <Link href="/source" prefetch={false} className="text-zinc-600 hover:text-orange-500">Source &amp; privacy</Link>
+                        <a href="/tools/source" className="text-zinc-600 hover:text-orange-500">Source &amp; privacy</a>
                         <a href="https://innosage.co/privacy" className="text-zinc-600 hover:text-orange-500">Privacy</a>
                     </div>
                 </div>

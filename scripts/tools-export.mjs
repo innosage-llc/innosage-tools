@@ -12,7 +12,7 @@ export function sha256(bytes, encoding = 'hex') {
   return createHash('sha256').update(bytes).digest(encoding);
 }
 
-export function documentPolicy(html) {
+export function documentPolicy(html, connectToGitHub = false) {
   const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)]
     .filter(([, attributes, body]) => body && !/\bsrc\s*=/i.test(attributes))
     .map(([, , body]) => `'sha256-${sha256(body, 'base64')}'`);
@@ -23,7 +23,7 @@ export function documentPolicy(html) {
     "img-src 'self' blob: data:",
     "media-src 'self' blob: data:",
     "font-src 'self'",
-    "connect-src 'self' blob:",
+    `connect-src 'self' blob:${connectToGitHub ? ' https://api.github.com' : ''}`,
     "worker-src 'self' blob:",
     "base-uri 'none'",
     "form-action 'none'",
@@ -31,11 +31,11 @@ export function documentPolicy(html) {
 }
 
 export function applyExportPolicy(directory) {
-  const headers = [];
+  const headers = ['https://tools-staging.innosage.co/*\n  X-Robots-Tag: noindex'];
   for (const document of toolDocuments) {
     const file = join(directory, `${document}.html`);
     const html = readFileSync(file, 'utf8');
-    const policy = documentPolicy(html);
+    const policy = documentPolicy(html, document === 'source');
     if (!html.includes('<head>')) throw new Error(`Missing head in ${document}.html`);
     // The document retains its policy when a proxy does not preserve Pages headers.
     const meta = `<meta http-equiv="Content-Security-Policy" content="${policy}"><meta name="referrer" content="no-referrer">`;
