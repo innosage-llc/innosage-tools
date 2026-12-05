@@ -71,6 +71,7 @@ jobs:
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
           subject-path: .deploy/releases/${{ github.sha }}/out/release-assets.json
+          create-storage-record: false
       - name: Upload staging candidate artifact
         uses: actions/upload-artifact@v4
         with:

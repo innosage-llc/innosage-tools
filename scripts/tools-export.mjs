@@ -23,7 +23,7 @@ export function documentPolicy(html) {
     "img-src 'self' blob: data:",
     "media-src 'self' blob: data:",
     "font-src 'self'",
-    "connect-src 'self'",
+    "connect-src 'self' blob:",
     "worker-src 'self' blob:",
     "base-uri 'none'",
     "form-action 'none'",

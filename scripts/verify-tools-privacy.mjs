@@ -102,6 +102,16 @@ async function checkTool(browser, origin, document) {
       assert.equal(png.height, 24);
       await context.setOffline(false);
     }
+    if (document === 'meeting-fixer') {
+      await page.locator('input[type=file]').setInputFiles(resolve('public/video-scissors/demo.mp4'));
+      await page.getByRole('button', { name: 'Start Recording', exact: true }).click();
+      const stop = page.getByRole('button', { name: 'Stop Recording', exact: true });
+      await stop.waitFor();
+      await new Promise(resolve => setTimeout(resolve, 1100));
+      await stop.click();
+      await page.getByRole('button', { name: 'Stitch Recordings' }).click();
+      await page.getByText('Successfully stitched recordings!').waitFor({ timeout: 45000 });
+    }
     if (document === 'video-to-gif') {
       await page.locator('input[type=file]').setInputFiles(resolve('public/video-scissors/demo.mp4'));
       await page.getByRole('button', { name: 'Convert to GIF' }).click();
@@ -135,7 +145,10 @@ const local = suppliedOrigin ? null : await localExport();
 const origin = suppliedOrigin ?? local.origin;
 try {
   const channel = process.env.TOOLS_TEST_CHROME_CHANNEL;
-  const browser = await chromium.launch(channel ? { channel } : {});
+  const browser = await chromium.launch({
+    ...(channel ? { channel } : {}),
+    args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
+  });
   try {
     for (let i = 0; i < toolDocuments.length; i += 3) {
       const results = await Promise.allSettled(toolDocuments.slice(i, i + 3).map(document => checkTool(browser, origin, document)));
