@@ -45,6 +45,7 @@ export const ToolsLayout = ({ children, compactDesktop = false }: { children: Re
                     </div>
                     <div className="flex gap-6 text-sm font-medium">
                         <a href="https://innosage.co" className="text-zinc-600 hover:text-orange-500">Home</a>
+                        <Link href="/source" prefetch={false} className="text-zinc-600 hover:text-orange-500">Source &amp; privacy</Link>
                         <a href="https://innosage.co/privacy" className="text-zinc-600 hover:text-orange-500">Privacy</a>
                     </div>
                 </div>

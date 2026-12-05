@@ -68,25 +68,15 @@ test("both QR tools use the same UI and preserve their own payloads", async () =
     assert.equal(await download.isDisabled(), true);
     await context.setOffline(false);
 
-    const unicode = "中文 +/% #? 😀\nspace ";
-    const bare = process.env.QR_TEST_TOOLS_ONLY ? [] : [
-      ["/qrcode/123abc", "123abc"], ["/qrcode/abc/def", "abc/def"],
-    ];
-    for (const [path, expected] of [
-      ...bare,
-      ["/tools/qrcode/123abc", "123abc"],
-      ["/tools/qrcode/hello%20world", "hello world"],
-      ["/tools/qrcode/" + encodeURIComponent(unicode), unicode],
-      ["/tools/qrcode/%252F", "%2F"],
-    ]) {
+    const bare = process.env.QR_TEST_TOOLS_ONLY ? [] : ["/qrcode/ordinary-example", "/qrcode/abc/def"];
+    for (const path of [...bare, "/tools/qrcode/ordinary-example", "/tools/qrcode/hello%20world"]) {
       const res = await page.goto(origin + path);
       assert.equal(res.status(), 200, path);
-      assert.equal(page.url(), origin + path);
-      await verifyCode(page, expected);
+      assert.ok(["/tools/qrcode", "/qrcode"].includes(new URL(page.url()).pathname));
+      assert.equal(await field.inputValue(), "");
+      assert.equal(await download.isDisabled(), true);
     }
-    await page.getByText("may appear in history or server logs", { exact: false }).waitFor();
-    await page.goto(origin + "/tools/qrcode/%E0%A4%A");
-    await page.getByRole("alert").getByText(/invalid URL encoding/).waitFor();
+    await page.goto(origin + "/tools/qrcode");
     await field.fill("recover");
     await verifyCode(page, "recover");
 

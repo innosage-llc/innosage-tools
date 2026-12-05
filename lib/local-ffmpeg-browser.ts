@@ -2,10 +2,10 @@ import type { FFmpeg } from "@ffmpeg/ffmpeg";
 
 const RUNTIME = "/tools/video-scissors/ffmpeg";
 
-async function loadFfmpeg(
+export async function loadLocalFfmpeg(
   ffmpeg: FFmpeg,
-  signal: AbortSignal,
-): Promise<string> {
+  signal?: AbortSignal,
+): Promise<void> {
   if (typeof DecompressionStream === "undefined")
     throw new Error(
       "This browser cannot load the local video processor. Use a current desktop Chrome.",
@@ -21,7 +21,7 @@ async function loadFfmpeg(
     new DecompressionStream("gzip"),
   );
   const wasmBlob = await new Response(decompressed).blob();
-  signal.throwIfAborted();
+  signal?.throwIfAborted();
   const wasmBlobUrl = URL.createObjectURL(wasmBlob);
   try {
     // Turbopack can give bundled import.meta.url a file: base. Absolute HTTP
@@ -35,10 +35,11 @@ async function loadFfmpeg(
       },
       { signal },
     );
-    return wasmBlobUrl;
   } catch {
+    signal?.throwIfAborted();
+    throw new Error("The local media processor could not be started.");
+  } finally {
     URL.revokeObjectURL(wasmBlobUrl);
-    throw new Error("The local video processor could not be started.");
   }
 }
 
@@ -57,15 +58,13 @@ export async function withFfmpeg<T>(
   const onAbort = () => ffmpeg.terminate();
   ffmpeg.on("log", onLog);
   signal.addEventListener("abort", onAbort, { once: true });
-  let wasmUrl: string | null = null;
   try {
-    wasmUrl = await loadFfmpeg(ffmpeg, signal);
+    await loadLocalFfmpeg(ffmpeg, signal);
     if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
     return await run(ffmpeg, logs);
   } finally {
     ffmpeg.off("log", onLog);
     signal.removeEventListener("abort", onAbort);
     ffmpeg.terminate();
-    if (wasmUrl) URL.revokeObjectURL(wasmUrl);
   }
 }

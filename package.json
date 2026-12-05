@@ -1,12 +1,13 @@
 {
   "name": "innosage-tools",
-  "version": "0.1.17",
+  "version": "0.1.18",
   "type": "module",
   "private": true,
   "scripts": {
     "dev": "infisical run -- next dev",
     "prebuild": "node scripts/prepare-video-scissors.mjs && node scripts/prepare-byos.mjs && node scripts/prepare-workspace.mjs",
     "build": "next build",
+    "postbuild": "node scripts/tools-export.mjs",
     "start": "next start",
     "lint": "oxlint && eslint",
     "test:seo": "node scripts/verify-seo.mjs",

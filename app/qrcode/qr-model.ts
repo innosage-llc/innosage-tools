@@ -1,15 +1,5 @@
 import QRCode from "qrcode";
 
-export function readQrPath(path: string): { text: string; malformed: boolean } {
-  const prefix = ["/tools/qrcode/", "/qrcode/"].find((prefix) => path.startsWith(prefix));
-  if (!prefix) return { text: "", malformed: false };
-  try {
-    return { text: decodeURIComponent(path.slice(prefix.length)), malformed: false };
-  } catch {
-    return { text: "", malformed: true };
-  }
-}
-
 export function makeQr(text: string) {
   const { modules } = QRCode.create(text, { errorCorrectionLevel: "M" });
   const quiet = 4;

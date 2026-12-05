@@ -1,27 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { QrToolLayout, qrInputClass, qrPreviewClass } from "@/components/QrToolLayout";
-import { makeQr, readQrPath } from "./qr-model";
-
-function subscribeToPath(onChange: () => void) {
-  window.addEventListener("popstate", onChange);
-  return () => {
-    window.removeEventListener("popstate", onChange);
-  };
-}
-
-const browserPath = () => window.location.pathname;
-const serverPath = () => "";
+import { makeQr } from "./qr-model";
 
 export function TextQr() {
-  const path = useSyncExternalStore(subscribeToPath, browserPath, serverPath);
-  const prefill = readQrPath(path);
-  const [edit, setEdit] = useState<{ path: string; value: string } | null>(null);
+  const [text, setText] = useState("");
   const [actionError, setActionError] = useState("");
   const [copied, setCopied] = useState(false);
-  const isEdited = edit?.path === path;
-  const text = isEdited ? edit.value : prefill.text;
 
   const { code, error } = useMemo(() => {
     if (!text) return { code: null, error: "" };
@@ -76,10 +62,6 @@ export function TextQr() {
     }
   }
 
-  const issue = !isEdited && prefill.malformed
-    ? "This link contains invalid URL encoding. Paste your text below instead."
-    : error;
-
   return (
     <QrToolLayout
       title="Text to QR Code"
@@ -91,7 +73,7 @@ export function TextQr() {
         rows={1}
         value={text}
         onChange={(event) => {
-          setEdit({ path, value: event.target.value });
+          setText(event.target.value);
           setActionError("");
           setCopied(false);
         }}
@@ -100,10 +82,8 @@ export function TextQr() {
         spellCheck={false}
         className={`${qrInputClass} block resize-none`}
       />}
-      privacy={prefill.text
-        ? "URL text may appear in history or server logs."
-        : "Pasted text stays here."}
-      error={issue || actionError}
+      privacy="Pasted text stays in this browser. Anyone who scans the QR code can read it."
+      error={error || actionError}
       preview={code && <svg
         role="img"
         aria-label="QR code for the entered text"

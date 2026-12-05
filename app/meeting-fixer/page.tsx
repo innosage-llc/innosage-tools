@@ -5,6 +5,7 @@ import { useState, useRef, useEffect } from 'react';
 import { Upload, Mic, Square, Loader2, Download, AlertCircle } from 'lucide-react';
 import dynamic from 'next/dynamic';
 import type { FFmpeg } from '@ffmpeg/ffmpeg';
+import { loadLocalFfmpeg } from '@/lib/local-ffmpeg-browser';
 import { combinedAudioProgress, displayProgress, isActiveRun, type ProcessingStage } from './progress';
 import { RunLifecycle, terminateAndRethrow } from './lifecycle';
 import { DEFAULT_MEETING_OUTPUT_FORMAT, estimateWavBytes, MAX_WAV_OUTPUT_BYTES, outputCommand, outputDefinition, outputJob, wavOutputLimitMessage, type MeetingOutputFormat } from './formats';
@@ -80,16 +81,13 @@ function MeetingFixerClient() {
     if (typeof window === 'undefined') return null;
     const { FFmpeg } = await import('@ffmpeg/ffmpeg');
     const ffmpeg = new FFmpeg();
-    ffmpeg.on('log', ({ message }) => console.log('FFmpeg log:', message));
     try {
-      const baseURL = 'https://unpkg.com/@ffmpeg/core@0.12.6/dist/umd';
-      await ffmpeg.load({ coreURL: `${baseURL}/ffmpeg-core.js`, wasmURL: `${baseURL}/ffmpeg-core.wasm` });
+      await loadLocalFfmpeg(ffmpeg);
       if (!lifecycleRef.current.claim(runId, ffmpeg)) {
         return null;
       }
       return ffmpeg;
-    } catch (err) {
-      console.error('Failed to load FFmpeg', err);
+    } catch {
       return terminateAndRethrow(ffmpeg, new Error('Could not load FFmpeg. Please ensure you are on a modern browser.'));
     }
   };
@@ -154,7 +152,6 @@ function MeetingFixerClient() {
       setProgress(100);
     } catch (err) {
       if (activeRunRef.current !== runId) return;
-      console.error(err);
       setProcessingStage('error');
       setProgress(null);
       setError(err instanceof Error ? err.message : 'An error occurred during processing.');

@@ -131,7 +131,7 @@ const faqs = [
   {
     question: "Do InnoSage DevTools upload my files?",
     answer:
-      "The tools are designed to process your files locally in the browser. InnoSage does not add ads or tracking to the collection.",
+      "Local tools process files in your browser. Optional online features and site analytics are described in Source & privacy.",
   },
   {
     question: "Which tasks can InnoSage DevTools handle?",
@@ -218,7 +218,7 @@ export default function ToolsIndexPage() {
         <p className="text-lg text-zinc-600 mb-8">
           InnoSage DevTools provides free, open-source browser utilities for QR
           codes, documents, audio, images, recordings, and video. The tools are
-          fast, private, and available without ads or tracking.
+          free to use and designed for everyday tasks.
         </p>
         <p className="text-sm text-zinc-600">
           Review the source code or contribute on{" "}
@@ -300,7 +300,7 @@ export default function ToolsIndexPage() {
               </h3>
               <p className="text-zinc-500 mb-6 flex-1">
                 Turn any link into a phone-ready QR code instantly. Generated
-                locally in your browser with no tracking.
+                locally in your browser.
               </p>
               <div className="flex items-center text-sm font-medium text-zinc-900 group-hover:text-orange-600 transition-colors">
                 Launch Tool{" "}

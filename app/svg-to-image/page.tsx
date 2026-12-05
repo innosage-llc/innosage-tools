@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { 
   Upload, 
   Download, 
@@ -15,13 +15,14 @@ type Resolution = 1 | 2 | 4;
 type ImageFormat = 'image/png' | 'image/jpeg';
 
 export default function SVGToImagePage() {
-  const [svgContent, setSvgContent] = useState<string | null>(null);
+  const [svgUrl, setSvgUrl] = useState<string | null>(null);
   const [resolution, setResolution] = useState<Resolution>(1);
   const [format, setFormat] = useState<ImageFormat>('image/png');
   const [isExporting, setIsExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   
   const fileInputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => () => { if (svgUrl) URL.revokeObjectURL(svgUrl); }, [svgUrl]);
 
   const handleFileSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -37,15 +38,7 @@ export default function SVGToImagePage() {
     }
     setError(null);
 
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      const content = e.target?.result as string;
-      setSvgContent(content);
-    };
-    reader.onerror = () => {
-      setError('Failed to read the SVG file.');
-    };
-    reader.readAsText(file);
+    setSvgUrl(URL.createObjectURL(file.slice(0, file.size, 'image/svg+xml')));
   };
 
   const handleDragOver = (e: React.DragEvent) => {
@@ -63,7 +56,7 @@ export default function SVGToImagePage() {
   };
 
   const clearSvg = () => {
-    setSvgContent(null);
+    setSvgUrl(null);
     setError(null);
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
@@ -71,55 +64,31 @@ export default function SVGToImagePage() {
   };
 
   const downloadImage = async () => {
-    if (!svgContent) return;
+    if (!svgUrl) return;
     setIsExporting(true);
-    
     try {
-      const canvas = document.createElement('canvas');
-      const ctx = canvas.getContext('2d');
-      if (!ctx) throw new Error('Could not get canvas context');
-
       const img = new Image();
-      const svgBlob = new Blob([svgContent], { type: 'image/svg+xml;charset=utf-8' });
-      const url = URL.createObjectURL(svgBlob);
-
-      img.onload = () => {
-        const width = img.width || 500;
-        const height = img.height || 500;
-        
-        canvas.width = width * resolution;
-        canvas.height = height * resolution;
-        
-        // Fill white background for JPEG
-        if (format === 'image/jpeg') {
-          ctx.fillStyle = 'white';
-          ctx.fillRect(0, 0, canvas.width, canvas.height);
-        }
-        
-        ctx.scale(resolution, resolution);
-        ctx.drawImage(img, 0, 0);
-        
-        const dataUrl = canvas.toDataURL(format, 0.92);
-        const link = document.createElement('a');
-        const extension = format.split('/')[1];
-        link.download = `converted-svg.${extension}`;
-        link.href = dataUrl;
-        link.click();
-        
-        URL.revokeObjectURL(url);
-        setIsExporting(false);
-      };
-
-      img.onerror = () => {
-        setError('Failed to render SVG. It might be invalid or have external references.');
-        URL.revokeObjectURL(url);
-        setIsExporting(false);
-      };
-
-      img.src = url;
-    } catch (err) {
-      console.error('[SVG Export]', err);
-      setError('An error occurred during export.');
+      img.src = svgUrl;
+      await img.decode();
+      const width = img.naturalWidth || 500;
+      const height = img.naturalHeight || 500;
+      const canvas = document.createElement('canvas');
+      canvas.width = width * resolution;
+      canvas.height = height * resolution;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Canvas unavailable');
+      if (format === 'image/jpeg') {
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      const link = document.createElement('a');
+      link.href = canvas.toDataURL(format, 0.92);
+      link.download = `converted-svg.${format === 'image/png' ? 'png' : 'jpg'}`;
+      link.click();
+    } catch {
+      setError('Could not render this SVG. Use a valid file with embedded assets.');
+    } finally {
       setIsExporting(false);
     }
   };
@@ -135,7 +104,7 @@ export default function SVGToImagePage() {
             </h1>
           </div>
 
-          {!svgContent ? (
+          {!svgUrl ? (
             <div
               onDragOver={handleDragOver}
               onDrop={handleDrop}
@@ -181,8 +150,12 @@ export default function SVGToImagePage() {
                   <div 
                     className="flex-1 bg-zinc-100 rounded-2xl overflow-auto flex items-center justify-center p-8 relative"
                     data-testid="svg-preview"
-                    dangerouslySetInnerHTML={{ __html: svgContent }}
-                  />
+                  >
+                    {/* SVG image mode keeps document markup out of the tool DOM. */}
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={svgUrl} alt="Selected SVG" className="max-h-full max-w-full object-contain"
+                      onError={() => setError('Could not display this SVG. Use a valid file with embedded assets.')} />
+                  </div>
                 </div>
               </div>
 

@@ -77,7 +77,6 @@ export const ImageViewport: React.FC<ImageViewportProps> = ({
     const reader = new FileReader();
     reader.onload = (e) => {
       const src = e.target?.result as string;
-      console.log("ImageViewport: FileReader loaded src", src.substring(0, 50));
       setImageSrc(src);
     };
     reader.readAsDataURL(file);
@@ -85,7 +84,6 @@ export const ImageViewport: React.FC<ImageViewportProps> = ({
 
   const handleImageLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
     const img = e.currentTarget;
-    console.log("ImageViewport: Image element loaded (onLoad)", img.naturalWidth, img.naturalHeight);
     setImageElement(img);
   };
 
@@ -94,7 +92,6 @@ export const ImageViewport: React.FC<ImageViewportProps> = ({
     if (imageSrc && !imageElement) {
         const img = new Image();
         img.onload = () => {
-            console.log("ImageViewport: Image loaded (useEffect backup)", img.naturalWidth, img.naturalHeight);
             setImageElement(img);
         };
         img.src = imageSrc;
@@ -104,7 +101,6 @@ export const ImageViewport: React.FC<ImageViewportProps> = ({
   const handleTransform = (ref: ReactZoomPanPinchRef) => {
     if (!ref.state) return;
     const { scale, positionX, positionY } = ref.state;
-    console.log("ImageViewport: Transform handled", { scale, positionX, positionY });
     reportState(scale, positionX, positionY);
   };
 

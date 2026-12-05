@@ -77,10 +77,10 @@ export default function UrlToQrcodePage() {
       description="Send a link to your phone in seconds. Your URL never leaves this browser."
       label="Link to share"
       inputId="url"
-      input={<input id="url" type="url" inputMode="url" autoComplete="url" value={input}
+      input={<input id="url" type="url" inputMode="url" autoComplete="off" value={input}
         onChange={(event) => handleInput(event.target.value)} placeholder="https://example.com/a-long-link"
         data-testid="url-input" className={qrInputClass} />}
-      privacy="We do not upload, store, or track your link."
+      privacy="Your link stays in this browser. Anyone who scans the QR code can read it."
       error={error}
       preview={qrCode && <img src={qrCode} alt={`QR code for ${normalizedUrl}`}
         width={280} height={280} className={qrPreviewClass} data-testid="qr-preview" />}

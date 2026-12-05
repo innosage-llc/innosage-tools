@@ -55,7 +55,7 @@ export default function MarkdownToPdfPage() {
             if (article) {
                 const titleMatch = markdown.match(/^#\s+(.+)$/m);
                 const title = titleMatch ? titleMatch[1] : 'InnoSage Document';
-                printDocument(title, article.innerHTML);
+                printDocument(title, article);
             }
         }
     };
