@@ -38,7 +38,7 @@ test('provider automatic production publishing must be absent or explicitly disa
 
 test('production requires exact verified preview source, version, build and config', () => {
   assertPromotion(candidate, identity);
-  for (const field of ['sourceRevision', 'version', 'buildHash', 'configHash']) {
+  for (const field of ['sourceRevision', 'version', 'buildHash', 'configHash', 'stagingTag']) {
     assert.throws(() => assertPromotion({ ...candidate, [field]: 'drift' }, identity));
   }
   for (const change of [{ verified: false }, { environment: 'production' }, { branch: 'main' },
@@ -108,7 +108,8 @@ test('staging from main still uploads preview, retains artifact, writes safe rec
   assert.equal(treeHash(artifact), receipt.buildHash);
   assert.deepEqual(JSON.parse(readFileSync(join(f.root, '.deploy/latest-staging.json'))), receipt);
   assert.equal(configHash(f.root), receipt.configHash);
-  assert.deepEqual(Object.keys(receipt).sort(), ['sourceRevision', 'version', 'buildHash', 'configHash', 'assetManifestSha256', 'builtAt',
+  assert.equal(receipt.stagingTag, receipt.tag);
+  assert.deepEqual(Object.keys(receipt).sort(), ['sourceRevision', 'version', 'stagingTag', 'buildHash', 'configHash', 'assetManifestSha256', 'builtAt',
     'project', 'environment', 'providerEnvironment', 'branch', 'deploymentId', 'url', 'deployedAt',
     'tag', 'verified', 'checks', 'previousProductionDeploymentId'].sort());
 });

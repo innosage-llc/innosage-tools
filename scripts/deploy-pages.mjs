@@ -73,7 +73,7 @@ export function assertPromotion(receipt, identity) {
       receipt.providerEnvironment !== 'preview' || receipt.branch !== 'staging' || !receipt.deploymentId ||
       receipt.sourceRevision !== identity.sourceRevision || receipt.version !== identity.version ||
       receipt.buildHash !== identity.buildHash || receipt.configHash !== identity.configHash ||
-      receipt.assetManifestSha256 !== identity.assetManifestSha256) {
+      receipt.assetManifestSha256 !== identity.assetManifestSha256 || receipt.stagingTag !== identity.stagingTag) {
     throw new Error('Production requires the exact verified staging receipt and retained artifact; stage and accept any changed candidate first.');
   }
 }
@@ -123,7 +123,7 @@ export async function verifyRelease(origin, identity, request = fetch) {
     return response;
   };
   const manifest = await (await get('/tools/release.json')).json();
-  for (const field of ['sourceRevision', 'version', 'buildHash', 'configHash']) {
+  for (const field of ['sourceRevision', 'version', 'buildHash', 'configHash', 'stagingTag']) {
     if (manifest[field] !== identity[field]) throw new Error(`Deployed release ${field} does not match the candidate.`);
   }
   if (identity.assetManifestSha256) {
@@ -183,7 +183,17 @@ export async function deploy(environment, options = {}) {
   const sha = git(['rev-parse', 'HEAD']);
   const branch = git(['branch', '--show-current']) || 'detached';
   const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
-  const tag = deploymentTag(environment, version, branch, sha);
+  const artifact = join(root, '.deploy', 'releases', sha, 'out');
+  const manifestPath = join(artifact, 'release.json');
+  const retained = existsSync(manifestPath) ? JSON.parse(readFileSync(manifestPath, 'utf8')) : null;
+  const stagingTag = retained?.stagingTag ?? deploymentTag('staging', version, branch, sha);
+  const stagingPrefix = 'deploy/staging/';
+  const stagingBranch = typeof stagingTag === 'string' && stagingTag.slice(stagingPrefix.length, stagingTag.lastIndexOf('/'));
+  if (!stagingBranch || !stagingTag.startsWith(stagingPrefix) ||
+      stagingTag !== deploymentTag('staging', version, stagingBranch, sha)) {
+    throw new Error('Retained staging tag does not match the release version and source.');
+  }
+  const tag = environment === 'staging' ? stagingTag : deploymentTag(environment, version, branch, sha);
   const localTag = git(['tag', '--list', tag]);
   if (localTag && git(['rev-parse', `${tag}^{commit}`]) !== sha) {
     throw new Error('Local deployment version tag belongs to another source revision.');
@@ -197,8 +207,6 @@ export async function deploy(environment, options = {}) {
   const api = options.api || cloudflareClient(options.env || process.env);
   const project = await api();
   assertProviderTarget(project, target);
-  const artifact = join(root, '.deploy', 'releases', sha, 'out');
-  const manifestPath = join(artifact, 'release.json');
   if (environment === 'staging' && !existsSync(manifestPath)) {
     run('npm', ['run', 'build']);
     run('npm', ['run', 'test:seo']);
@@ -208,7 +216,7 @@ export async function deploy(environment, options = {}) {
     const assetManifestPath = join(artifact, 'release-assets.json');
     writeJson(assetManifestPath, makeAssetManifest(artifact, { sourceRevision: sha, version }));
     const assetManifestSha256 = sha256(readFileSync(assetManifestPath));
-    writeJson(manifestPath, { sourceRevision: sha, version, buildHash: treeHash(artifact),
+    writeJson(manifestPath, { sourceRevision: sha, version, stagingTag, buildHash: treeHash(artifact),
       configHash: configHash(root), assetManifestSha256, builtAt: new Date().toISOString() });
   }
   if (!existsSync(manifestPath)) throw new Error('Retained staging artifact is missing. Restore the accepted artifact or stage and accept a new candidate.');

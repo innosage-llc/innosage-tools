@@ -9,6 +9,8 @@ import { toolDocuments } from './tools-export.mjs';
 
 const fixture = 'InnoSage sample 4291';
 const canary = encodeURIComponent(fixture);
+const stagingHost = 'https://tools-staging.innosage.co';
+const analytics = /static\.cloudflareinsights\.com|\/cdn-cgi\/zaraz|\/cdn-cgi\/rum|google-analytics\.com|googletagmanager\.com/i;
 const mime = new Map([
   ['.html', 'text/html'], ['.js', 'application/javascript'], ['.css', 'text/css'], ['.txt', 'text/plain'],
   ['.json', 'application/json'], ['.woff2', 'font/woff2'], ['.png', 'image/png'], ['.svg', 'image/svg+xml'],
@@ -79,7 +81,7 @@ async function checkTool(browser, origin, document) {
     assert.equal(response.status(), 200, path);
     const html = await response.text();
     assert.match(html, /http-equiv="Content-Security-Policy"/i, `${document} has an exported policy`);
-    assert.doesNotMatch(html, /static\.cloudflareinsights\.com|\/cdn-cgi\/zaraz|googletagmanager\.com/i);
+    assert.doesNotMatch(html, analytics, `Analytics markup in ${path}`);
 
     if (document === 'qrcode') {
       await context.setOffline(true);
@@ -140,8 +142,8 @@ async function checkTool(browser, origin, document) {
 }
 
 const suppliedOrigin = process.argv[2];
-if (suppliedOrigin && !/^https:\/\/[a-z0-9-]+\.innosage-tools\.pages\.dev$/.test(suppliedOrigin)) {
-  throw new Error('Use an immutable Tools Pages preview origin.');
+if (suppliedOrigin && suppliedOrigin !== stagingHost && !/^https:\/\/[a-z0-9-]+\.innosage-tools\.pages\.dev$/.test(suppliedOrigin)) {
+  throw new Error('Use the Tools staging hostname or an immutable Tools Pages preview origin.');
 }
 const local = suppliedOrigin ? null : await localExport();
 const origin = suppliedOrigin ?? local.origin;
@@ -163,6 +165,31 @@ try {
     assert.match(new URL(page.url()).pathname, /^\/(?:tools\/)?qrcode\/?$/);
     await page.close();
     console.log('PASS retired QR paths open a blank tool');
+    if (origin === stagingHost) {
+      const context = await browser.newContext();
+      const requests = [];
+      context.on('request', request => {
+        if (analytics.test(request.url())) requests.push(new URL(request.url()).pathname);
+      });
+      try {
+        const stage = await context.newPage();
+        for (const path of ['/', '/tools', '/source', '/source/', '/tools/source/']) {
+          const response = await stage.goto(origin + path);
+          assert.equal(response.status(), 200, path);
+          assert.doesNotMatch(await response.text(), analytics, `Analytics markup in ${path}`);
+          assert.match(response.headers()['x-robots-tag'] ?? '', /\bnoindex\b/i, path);
+        }
+        await stage.getByRole('link', { name: 'DevTools', exact: true }).click();
+        await stage.getByRole('link', { name: 'Source & privacy', exact: true }).click();
+        await stage.getByRole('heading', { name: 'Source & privacy' }).waitFor();
+        await stage.goto('about:blank');
+        await new Promise(resolve => setTimeout(resolve, 250));
+        assert.deepEqual(requests, [], 'Found analytics on a staging alias or after navigation');
+        console.log('PASS staging aliases and navigation omit analytics and are noindex');
+      } finally {
+        await context.close();
+      }
+    }
   } finally {
     await browser.close();
   }
