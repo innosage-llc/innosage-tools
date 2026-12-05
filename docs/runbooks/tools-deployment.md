@@ -105,7 +105,7 @@ dispatch option. Do not run old main-push deployment workflows from old revision
 
 ## Verify the build
 
-Open **Source & privacy** in Tools and download the asset manifest for the release.
+Open **Source & release** in Tools and download the asset manifest for the release.
 The staging workflow attests the exact manifest in GitHub after it verifies the
 served candidate. The public JSON lists SHA-256 digests for tool documents and
 static app assets. To verify it from outside the Tools site, use the GitHub CLI
@@ -148,7 +148,7 @@ deployment manifest URL, and signed build record in the notes.
    "$artifact/release-assets.json"`. For staging, also set `--prerelease`.
    Verify the draft's asset digests, then publish it. Leave the repository's
    latest release selection alone when publishing a prerelease.
-4. In a signed-out browser, open **Source & privacy** and choose **Check GitHub
+4. In a signed-out browser, open **Source & release** and choose **Check GitHub
    release**. The page checks that GitHub's annotated tag targets the displayed
    source commit and compares the release records to the served files. Confirm
    that the resulting link opens the intended release. Use the independent

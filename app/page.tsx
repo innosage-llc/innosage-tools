@@ -131,7 +131,7 @@ const faqs = [
   {
     question: "Do InnoSage DevTools upload my files?",
     answer:
-      "Local tools process files in your browser. Optional online features and site analytics are described in Source & privacy.",
+      "Local tools process files in your browser. See Source & release for details about optional online features and site delivery.",
   },
   {
     question: "Which tasks can InnoSage DevTools handle?",

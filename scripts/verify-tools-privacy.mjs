@@ -180,8 +180,8 @@ try {
           assert.match(response.headers()['x-robots-tag'] ?? '', /\bnoindex\b/i, path);
         }
         await stage.getByRole('link', { name: 'DevTools', exact: true }).click();
-        await stage.getByRole('link', { name: 'Source & privacy', exact: true }).click();
-        await stage.getByRole('heading', { name: 'Source & privacy' }).waitFor();
+        await stage.getByRole('link', { name: 'Source & release', exact: true }).click();
+        await stage.getByRole('heading', { name: 'Source & release' }).waitFor();
         await stage.goto('about:blank');
         await new Promise(resolve => setTimeout(resolve, 250));
         assert.deepEqual(requests, [], 'Found analytics on a staging alias or after navigation');

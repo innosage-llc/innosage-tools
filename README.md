@@ -17,7 +17,7 @@ InnoSage DevTools is a free, open-source collection of browser utilities for QR 
 
 ## Are InnoSage DevTools private?
 
-Local tools process files in your browser. The [Source & privacy page](https://innosage.co/tools/source/) describes release verification and which network activity is outside the tool code. Some media tools need their bundled browser runtime before they can work without a connection.
+Local tools process files in your browser. The [Source & release page](https://innosage.co/tools/source) describes release verification and which network activity is outside the tool code. Some media tools need their bundled browser runtime before they can work without a connection.
 
 ## How do I run the collection locally?
 
