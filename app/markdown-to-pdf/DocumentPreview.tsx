@@ -1,6 +1,6 @@
 "use client";
 
-import ReactMarkdown from 'react-markdown';
+import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import React, { forwardRef, useEffect, useState, useRef } from 'react';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
@@ -158,7 +158,15 @@ export const DocumentPreview = forwardRef<HTMLDivElement, DocumentPreviewProps>(
                     <article className="prose prose-zinc max-w-none prose-headings:font-bold prose-headings:tracking-tight prose-img:rounded-xl">
                         <ReactMarkdown
                             remarkPlugins={[remarkGfm]}
+                            urlTransform={(url, key) => key === 'src'
+                                ? (/^data:image\/(?:png|jpeg|gif|webp|avif);base64,[\w+/=]+$/i.test(url) ? url : '')
+                                : defaultUrlTransform(url)}
                             components={{
+                                img({ src, alt }) {
+                                    if (!src) return <span>[Linked image omitted{alt ? `: ${alt}` : ''}]</span>;
+                                    // eslint-disable-next-line @next/next/no-img-element
+                                    return <img src={src} alt={alt ?? ''} />;
+                                },
                                 code({ inline, className, children, ...props }: { inline?: boolean, className?: string, children?: React.ReactNode }) {
                                     const match = /language-(\w+)/.exec(className || '');
                                     return !inline && match ? (

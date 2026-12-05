@@ -51,8 +51,8 @@ assert.ok(
 );
 assert.equal(collectionPage.url, canonicalUrl);
 assert.equal(collectionPage.mainEntity?.["@type"], "ItemList");
-assert.equal(collectionPage.mainEntity?.numberOfItems, 10);
-assert.equal(collectionPage.mainEntity?.itemListElement?.length, 10);
+assert.equal(collectionPage.mainEntity?.numberOfItems, 11);
+assert.equal(collectionPage.mainEntity?.itemListElement?.length, 11);
 assert.ok(
   collectionPage.mainEntity.itemListElement.some(
     (entry) => entry.item.url === `${canonicalUrl}/visual-remix`,
@@ -89,7 +89,7 @@ assert.equal(
 );
 assert.equal(
   html.match(/<h3(?:\s|>)/g)?.length,
-  10,
+  11,
   "Each listed tool must use an H3 heading under the collection section.",
 );
 
@@ -129,3 +129,13 @@ assert.match(
 );
 
 console.log("Video Scissors discovery, frame export and canonical verified.");
+
+const qr = await readFile(resolve("out/qrcode.html"), "utf8");
+assert.match(qr, /<title>Text to QR Code/);
+assert.match(qr, /<meta name="robots" content="noindex, follow"/);
+assert.match(qr, /<meta name="referrer" content="no-referrer"/);
+assert.match(html, /href="\/tools\/qrcode"/);
+assert.ok(collectionPage.mainEntity.itemListElement.some(
+  (entry) => entry.item.url === `${canonicalUrl}/qrcode`,
+));
+console.log("Text to QR Code discovery and privacy metadata verified.");

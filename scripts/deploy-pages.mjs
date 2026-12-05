@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { makeAssetManifest, sha256 } from './tools-export.mjs';
 
 export const PROJECT = 'innosage-tools';
 export const TARGETS = Object.freeze({
@@ -71,7 +72,8 @@ export function assertPromotion(receipt, identity) {
   if (receipt.environment !== 'staging' || receipt.project !== PROJECT || receipt.verified !== true ||
       receipt.providerEnvironment !== 'preview' || receipt.branch !== 'staging' || !receipt.deploymentId ||
       receipt.sourceRevision !== identity.sourceRevision || receipt.version !== identity.version ||
-      receipt.buildHash !== identity.buildHash || receipt.configHash !== identity.configHash) {
+      receipt.buildHash !== identity.buildHash || receipt.configHash !== identity.configHash ||
+      receipt.assetManifestSha256 !== identity.assetManifestSha256) {
     throw new Error('Production requires the exact verified staging receipt and retained artifact; stage and accept any changed candidate first.');
   }
 }
@@ -124,6 +126,35 @@ export async function verifyRelease(origin, identity, request = fetch) {
   for (const field of ['sourceRevision', 'version', 'buildHash', 'configHash']) {
     if (manifest[field] !== identity[field]) throw new Error(`Deployed release ${field} does not match the candidate.`);
   }
+  if (identity.assetManifestSha256) {
+    if (manifest.assetManifestSha256 !== identity.assetManifestSha256) throw new Error('Release asset manifest digest does not match the candidate.');
+    const bytes = Buffer.from(await (await get('/tools/release-assets.json')).arrayBuffer());
+    if (sha256(bytes) !== identity.assetManifestSha256) throw new Error('Served asset manifest bytes do not match the candidate.');
+    const attested = JSON.parse(bytes.toString('utf8'));
+    if (attested.sourceRevision !== identity.sourceRevision || attested.version !== identity.version) {
+      throw new Error('Asset manifest source does not match the release.');
+    }
+    const checks = [];
+    for (const [path, digest] of Object.entries(attested.files)) {
+      const asset = /^\/tools\/(?:_next\/static|video-scissors\/ffmpeg)\/[\w./-]+$/.test(path);
+      const document = /^\/tools\/[a-z0-9-]*$/.test(path);
+      if ((!asset && !document) || path.split('/').includes('..') || !/^[a-f0-9]{64}$/.test(digest)) {
+        throw new Error('Asset manifest contains an invalid entry.');
+      }
+      // Canonical HTML can include edge changes governed by the hosted privacy check.
+      if (document && base.hostname === 'innosage.co') continue;
+      checks.push({ path, digest, document });
+    }
+    if (!checks.some(check => !check.document)) throw new Error('No application assets in the release manifest.');
+    for (let i = 0; i < checks.length; i += 8) {
+      await Promise.all(checks.slice(i, i + 8).map(async ({ path, digest }) => {
+        const asset = await get(path);
+        if (sha256(Buffer.from(await asset.arrayBuffer())) !== digest) throw new Error(`Served bytes differ from the release asset manifest at ${path}.`);
+      }));
+    }
+    const routes = checks.filter(check => check.document).length;
+    return { routes, assets: checks.length - routes, releaseIdentity: 'PASS', assetManifestSha256: identity.assetManifestSha256 };
+  }
   let checkedAssets = 0;
   for (const path of ['/tools', '/tools/recorder']) {
     const response = await get(path);
@@ -174,12 +205,18 @@ export async function deploy(environment, options = {}) {
     if (git(['status', '--porcelain'])) throw new Error('Build changed product source; commit and revalidate it first.');
     mkdirSync(dirname(artifact), { recursive: true });
     cpSync(join(root, 'out'), artifact, { recursive: true });
+    const assetManifestPath = join(artifact, 'release-assets.json');
+    writeJson(assetManifestPath, makeAssetManifest(artifact, { sourceRevision: sha, version }));
+    const assetManifestSha256 = sha256(readFileSync(assetManifestPath));
     writeJson(manifestPath, { sourceRevision: sha, version, buildHash: treeHash(artifact),
-      configHash: configHash(root), builtAt: new Date().toISOString() });
+      configHash: configHash(root), assetManifestSha256, builtAt: new Date().toISOString() });
   }
   if (!existsSync(manifestPath)) throw new Error('Retained staging artifact is missing. Restore the accepted artifact or stage and accept a new candidate.');
   const identity = JSON.parse(readFileSync(manifestPath, 'utf8'));
-  if (identity.sourceRevision !== sha || identity.version !== version || identity.configHash !== configHash(root) || identity.buildHash !== treeHash(artifact)) {
+  const assetManifestPath = join(artifact, 'release-assets.json');
+  if (identity.sourceRevision !== sha || identity.version !== version || identity.configHash !== configHash(root) ||
+      identity.buildHash !== treeHash(artifact) || !existsSync(assetManifestPath) ||
+      identity.assetManifestSha256 !== sha256(readFileSync(assetManifestPath))) {
     throw new Error('Retained release artifact/source/config identity changed; do not promote it.');
   }
   const receiptPath = join(root, '.deploy', `latest-${environment}.json`);

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { sha256 } from './tools-export.mjs';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -107,7 +108,7 @@ test('staging from main still uploads preview, retains artifact, writes safe rec
   assert.equal(treeHash(artifact), receipt.buildHash);
   assert.deepEqual(JSON.parse(readFileSync(join(f.root, '.deploy/latest-staging.json'))), receipt);
   assert.equal(configHash(f.root), receipt.configHash);
-  assert.deepEqual(Object.keys(receipt).sort(), ['sourceRevision', 'version', 'buildHash', 'configHash', 'builtAt',
+  assert.deepEqual(Object.keys(receipt).sort(), ['sourceRevision', 'version', 'buildHash', 'configHash', 'assetManifestSha256', 'builtAt',
     'project', 'environment', 'providerEnvironment', 'branch', 'deploymentId', 'url', 'deployedAt',
     'tag', 'verified', 'checks', 'previousProductionDeploymentId'].sort());
 });
@@ -175,4 +176,31 @@ test('live verification rejects missing assets, HTML fallback and wrong release 
     { '/tools/_next/static/a.js': new Response('fallback', { headers: { 'content-type': 'text/html' } }) },
     { '/tools/release.json': Response.json({ ...identity, sourceRevision: 'wrong' }) },
   ]) await assert.rejects(verifyRelease('https://candidate.innosage-tools.pages.dev', identity, async url => responses(url.pathname, overrides)));
+});
+
+
+test('new release verification checks the asset manifest and rejects a changed served asset', async () => {
+  const document = '<html>synthetic document</html>';
+  const script = 'synthetic application bytes';
+  const data = JSON.stringify({ sourceRevision: sha, version: identity.version, files: {
+    '/tools/': sha256(document), '/tools/_next/static/a.js': sha256(script),
+  } });
+  const exact = { ...identity, assetManifestSha256: sha256(data) };
+  const request = overrides => async url => responses(url.pathname, {
+    '/tools/release.json': Response.json(exact),
+    '/tools/release-assets.json': new Response(data),
+    '/tools/': new Response(document),
+    '/tools/_next/static/a.js': new Response(script),
+    ...overrides,
+  });
+  const origin = 'https://candidate.innosage-tools.pages.dev';
+  assert.deepEqual(await verifyRelease(origin, exact, request()), {
+    routes: 1, assets: 1, releaseIdentity: 'PASS', assetManifestSha256: exact.assetManifestSha256,
+  });
+  await assert.rejects(verifyRelease(origin, exact, request({
+    '/tools/_next/static/a.js': new Response('different bytes'),
+  })), /Served bytes differ/);
+  await assert.rejects(verifyRelease(origin, exact, request({
+    '/tools/release-assets.json': new Response('{}'),
+  })), /manifest bytes do not match/);
 });

@@ -72,6 +72,8 @@ npm run build
 # 4. SEO Contract
 echo "🔎 Verifying the exported /tools SEO contract..."
 npm run test:seo
+echo "🔎 Checking shipped Tools privacy in a browser..."
+node scripts/verify-tools-privacy.mjs
 npm --prefix workers/video-scissors-mcp run test:assets
 
 echo "✅ Gatekeeper: All checks passed. The 'Gate' is open."

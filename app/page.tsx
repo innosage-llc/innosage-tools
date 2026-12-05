@@ -58,6 +58,11 @@ const tools = [
       "Rebuild a reference image with your chosen agent, edit its scene, and export reusable projects and PNGs locally.",
   },
   {
+    name: "Text to QR Code",
+    path: "/qrcode",
+    description: "Send plain text from your browser to your phone with a scan.",
+  },
+  {
     name: "URL to QR Code",
     path: "/url-to-qrcode",
     description:
@@ -126,7 +131,7 @@ const faqs = [
   {
     question: "Do InnoSage DevTools upload my files?",
     answer:
-      "The tools are designed to process your files locally in the browser. InnoSage does not add ads or tracking to the collection.",
+      "Local tools process files in your browser. Optional online features and site analytics are described in Source & privacy.",
   },
   {
     question: "Which tasks can InnoSage DevTools handle?",
@@ -213,7 +218,7 @@ export default function ToolsIndexPage() {
         <p className="text-lg text-zinc-600 mb-8">
           InnoSage DevTools provides free, open-source browser utilities for QR
           codes, documents, audio, images, recordings, and video. The tools are
-          fast, private, and available without ads or tracking.
+          free to use and designed for everyday tasks.
         </p>
         <p className="text-sm text-zinc-600">
           Review the source code or contribute on{" "}
@@ -268,6 +273,22 @@ export default function ToolsIndexPage() {
               </div>
             </div>
           </Link>
+          <Link href="/qrcode" className="group">
+            <div className="bg-white border border-zinc-200 rounded-2xl p-6 hover:shadow-md hover:border-zinc-300 transition-all h-full flex flex-col">
+              <div className="w-12 h-12 bg-orange-100 rounded-xl flex items-center justify-center mb-4 group-hover:scale-110 transition-transform">
+                <QrCode className="text-orange-600" size={24} />
+              </div>
+              <h3 className="text-xl font-bold text-zinc-900 mb-2">
+                Text to QR Code
+              </h3>
+              <p className="text-zinc-500 mb-6 flex-1">
+                Send plain text from your browser to your phone with a scan.
+              </p>
+              <div className="flex items-center text-sm font-medium text-zinc-900 group-hover:text-orange-600 transition-colors">
+                Launch Tool <ArrowRight size={16} className="ml-2" />
+              </div>
+            </div>
+          </Link>
           {/* Tool Card: URL to QR Code */}
           <Link href="/url-to-qrcode" className="group">
             <div className="bg-white border border-zinc-200 rounded-2xl p-6 hover:shadow-md hover:border-zinc-300 transition-all h-full flex flex-col">
@@ -279,7 +300,7 @@ export default function ToolsIndexPage() {
               </h3>
               <p className="text-zinc-500 mb-6 flex-1">
                 Turn any link into a phone-ready QR code instantly. Generated
-                locally in your browser with no tracking.
+                locally in your browser.
               </p>
               <div className="flex items-center text-sm font-medium text-zinc-900 group-hover:text-orange-600 transition-colors">
                 Launch Tool{" "}

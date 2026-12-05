@@ -59,8 +59,7 @@ export default function ImageJoinerPage() {
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-    } catch (error) {
-      console.error('Failed to render joined image:', error);
+    } catch {
       alert('Failed to generate the joined image. See console for details.');
     } finally {
       setIsProcessing(false);

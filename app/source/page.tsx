@@ -1,0 +1,28 @@
+import type { Metadata } from 'next';
+import { ToolsLayout } from '@/components/ToolsLayout';
+import ReleaseDetails from './ReleaseDetails';
+
+export const metadata: Metadata = {
+  title: 'Source & Privacy | InnoSage Tools',
+  description: 'Find the exact InnoSage Tools release commit, build verification instructions, and privacy boundaries.',
+  alternates: { canonical: 'https://innosage.co/tools/source' },
+};
+
+export default function SourcePage() {
+  return (
+    <ToolsLayout>
+      <div className="mx-auto max-w-2xl space-y-9 py-6 sm:py-12">
+        <div className="space-y-3">
+          <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">Source &amp; privacy</h1>
+          <p className="text-zinc-700">Inspect the code and verify the build for the release you’re using.</p>
+        </div>
+        <ReleaseDetails />
+        <section className="space-y-3 border-t border-zinc-200 pt-6" aria-labelledby="processing-heading">
+          <h2 id="processing-heading" className="text-xl font-semibold">What stays on your device</h2>
+          <p className="text-zinc-700">Local tools process your text and files in your browser. The site loads app assets, including the bundled media processor when needed. Optional agent connections use the network when you choose to connect.</p>
+          <p className="text-zinc-700">A hosted visit also involves the web provider. See the <a href="https://innosage.co/privacy" className="text-zinc-900 underline underline-offset-4">privacy policy</a> for hosting and analytics details.</p>
+        </section>
+      </div>
+    </ToolsLayout>
+  );
+}

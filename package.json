@@ -1,12 +1,13 @@
 {
   "name": "innosage-tools",
-  "version": "0.1.16",
+  "version": "0.1.18",
   "type": "module",
   "private": true,
   "scripts": {
     "dev": "infisical run -- next dev",
     "prebuild": "node scripts/prepare-video-scissors.mjs && node scripts/prepare-byos.mjs && node scripts/prepare-workspace.mjs",
     "build": "next build",
+    "postbuild": "node scripts/tools-export.mjs",
     "start": "next start",
     "lint": "oxlint && eslint",
     "test:seo": "node scripts/verify-seo.mjs",
@@ -95,8 +96,10 @@
     "eslint": "^9",
     "eslint-config-next": "16.1.6",
     "husky": "^9.1.7",
+    "jsqr": "1.4.0",
     "oxlint": "^1.48.0",
     "playwright": "1.62.1",
+    "pngjs": "5.0.0",
     "tailwindcss": "^4",
     "typescript": "^5",
     "wrangler": "4.149.0"

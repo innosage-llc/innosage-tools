@@ -22,9 +22,13 @@ export default function VideoScissorsApp() {
     const unload = () => remote.unload();
     window.addEventListener('pagehide', unload);
     const abort = new AbortController();
-    void fetch('/remote/capabilities', { signal: abort.signal }).then(async r => {
-      if (r.ok && r.headers.get('content-type')?.includes('application/json') && (await r.json()).enabled === true) setRemoteAvailable(true);
-    }).catch(() => {});
+    // The connected editor uses a separate host. The static Tools site needs no probe.
+    const { hostname } = window.location;
+    if (hostname.endsWith('.workers.dev') || hostname === 'localhost' || hostname === '127.0.0.1') {
+      void fetch('/remote/capabilities', { signal: abort.signal }).then(async r => {
+        if (r.ok && r.headers.get('content-type')?.includes('application/json') && (await r.json()).enabled === true) setRemoteAvailable(true);
+      }).catch(() => {});
+    }
     return () => {
       abort.abort(); unsubscribe(); window.removeEventListener('pagehide', unload);
       mounted.current = false;

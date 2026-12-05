@@ -1,27 +1,7 @@
 "use client";
 
-/**
- * Encapsulates the logic for opening a new window and printing the document.
- * Follows the high-fidelity strategy used in notion-editor.
- */
-export const printDocument = (title: string, htmlContent: string) => {
-    const printWindow = window.open('', '_blank');
-    if (!printWindow) {
-        alert('Please allow popups to export PDF.');
-        return;
-    }
+const printStyles = `
 
-    const safeTitle = title || 'Document';
-
-    // We define the styles here to ensure exact parity with the screen preview
-    // and isolation from the app's UI elements.
-    const styles = `
-        <!DOCTYPE html>
-        <html>
-        <head>
-            <meta charset="utf-8">
-            <title>${safeTitle}</title>
-            <style>
                 /* System Fonts */
                 body { 
                     font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, 'Open Sans', 'Helvetica Neue', sans-serif;
@@ -97,25 +77,30 @@ export const printDocument = (title: string, htmlContent: string) => {
                         margin: 20mm; 
                     }
                 }
-            </style>
-        </head>
-        <body>
-            <div class="page">
-                ${htmlContent}
-            </div>
-            <script>
-                window.onload = function() {
-                    setTimeout(function() {
-                        window.print();
-                        // window.close(); // Uncomment to auto-close after print
-                    }, 250);
-                }
-            </script>
-        </body>
-        </html>
-    `;
+            `;
 
-    printWindow.document.write(styles);
-    printWindow.document.title = safeTitle;
-    printWindow.document.close();
-};
+export function printDocument(title: string, article: HTMLElement) {
+    const printWindow = window.open('', '_blank');
+    if (!printWindow) {
+        window.alert('Please allow popups to export PDF.');
+        return;
+    }
+
+    printWindow.opener = null;
+    const doc = printWindow.document;
+    const policy = doc.createElement('meta');
+    policy.httpEquiv = 'Content-Security-Policy';
+    policy.content = "default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'";
+    const style = doc.createElement('style');
+    style.textContent = printStyles;
+    doc.head.append(policy, style);
+    doc.title = title || 'Document';
+
+    const page = doc.createElement('div');
+    page.className = 'page';
+    page.append(...Array.from(article.childNodes, node => doc.importNode(node, true)));
+    doc.body.replaceChildren(page);
+    void Promise.allSettled(Array.from(doc.images, image => image.decode())).then(() => {
+        if (!printWindow.closed) printWindow.print();
+    });
+}

@@ -5,6 +5,7 @@ import { useState, useRef, useEffect } from 'react';
 import { Upload, Scissors, Loader2, Download, AlertCircle, Music } from 'lucide-react';
 import dynamic from 'next/dynamic';
 import type { FFmpeg } from '@ffmpeg/ffmpeg';
+import { loadLocalFfmpeg } from '@/lib/local-ffmpeg-browser';
 
 interface ChunkInfo {
   name: string;
@@ -59,20 +60,12 @@ function AudioSplitterClient() {
       setProgress(progress);
     });
 
-    ffmpeg.on('log', ({ message }) => {
-      console.log('FFmpeg log:', message);
-    });
 
     try {
-      const baseURL = 'https://unpkg.com/@ffmpeg/core@0.12.6/dist/umd';
-      await ffmpeg.load({
-        coreURL: `${baseURL}/ffmpeg-core.js`,
-        wasmURL: `${baseURL}/ffmpeg-core.wasm`,
-      });
+      await loadLocalFfmpeg(ffmpeg);
       setFfmpegInstance(ffmpeg);
       return ffmpeg;
-    } catch (err) {
-      console.error("Failed to load FFmpeg", err);
+    } catch {
       throw new Error("Could not load FFmpeg. Please ensure you are on a modern browser.");
     }
   };
@@ -168,7 +161,6 @@ function AudioSplitterClient() {
       setChunks(newChunks);
 
     } catch (err) {
-      console.error(err);
       setError(err instanceof Error ? err.message : 'An error occurred during splitting.');
     } finally {
       setIsProcessing(false);

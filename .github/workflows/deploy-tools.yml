@@ -12,6 +12,9 @@ on:
 permissions:
   contents: read
 
+env:
+  NEXT_TELEMETRY_DISABLED: '1'
+
 jobs:
   checks:
     runs-on: ubuntu-latest
@@ -34,6 +37,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -57,6 +62,16 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      - name: Check the deployed tools in Chromium
+        run: |
+          npx --no-install playwright install --with-deps chromium --only-shell
+          preview=$(node -p 'require("./.deploy/latest-staging.json").url')
+          node scripts/verify-tools-privacy.mjs "$preview"
+      - name: Attest the exact staged asset manifest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: .deploy/releases/${{ github.sha }}/out/release-assets.json
+          create-storage-record: false
       - name: Upload staging candidate artifact
         uses: actions/upload-artifact@v4
         with:

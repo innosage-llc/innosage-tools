@@ -57,14 +57,16 @@ does not activate or contact the MCP service.
 
 Start from clean reviewed source. The adapter builds, checks SEO, and retains an
 identified export under `.deploy/releases/<FULL_SHA>/out/`. `release.json` includes
-source revision, package version, build SHA-256, configuration SHA-256 and build
-time; no secrets. The tree hash excludes this manifest to avoid a circular hash.
+source revision, package version, build SHA-256, configuration SHA-256, asset
+manifest SHA-256 and build time. The tree hash excludes this manifest to avoid a circular hash.
 The adapter reuses the retained artifact on staging retries without rebuilding.
 
 After upload, provider metadata must match the exact SHA/preview branch, a clean
-commit and successful deployment. The verifier checks release identity, `/tools`,
-`/tools/recorder` and their referenced JS/CSS/fonts. It rejects asset 404s and HTML
-fallback instead of treating an HTML 200 as a working application.
+commit and successful deployment. For current exports the verifier matches the
+served asset manifest digest and checks document, JavaScript, stylesheet, font
+and bundled codec bytes on the immutable Pages URL. Canonical-host verification
+checks the same static asset bytes. The separate hosted privacy check covers edge
+changes to HTML. Older manifests retain the original route and asset smoke check.
 
 `.deploy/latest-staging.json` records the URL, environment, deployment ID, version,
 hashes, time, checks, tag and prior production ID. Retain this receipt together
@@ -98,6 +100,27 @@ so the exact receipt/export can be restored to a clean checkout of that SHA.
 The direct `deploy:execute:*` scripts are for an already injected secret context;
 they do not select or create secrets themselves. CI does not expose a production
 dispatch option. Do not run old main-push deployment workflows from old revisions.
+
+## Verify the build
+
+Open **Source & privacy** in Tools and download the asset manifest for the release.
+The staging workflow attests the exact manifest in GitHub after it verifies the
+served candidate. The public JSON lists SHA-256 digests for tool documents and
+static app assets. To verify it from outside the Tools site, use the GitHub CLI
+and replace `<release-commit>` with the full commit shown on the Source page.
+
+```bash
+gh attestation verify release-assets.json \
+  --repo innosage-llc/innosage-tools \
+  --signer-workflow innosage-llc/innosage-tools/.github/workflows/deploy-tools.yml \
+  --source-digest <release-commit>
+```
+
+For an asset listed in the manifest, download the response from that release and
+compute its SHA-256 using `shasum -a 256 <downloaded-file>`. Compare the output to
+the digest for that path. For HTML compare the immutable Pages response. The build
+record covers the exported app and its listed assets. Live hosting privacy needs a
+browser check on the actual public host.
 
 ## Staging acceptance versus recorder acceptance
 

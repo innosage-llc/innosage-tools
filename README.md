@@ -17,7 +17,7 @@ InnoSage DevTools is a free, open-source collection of browser utilities for QR 
 
 ## Are InnoSage DevTools private?
 
-The tools are designed to process files locally in the browser. InnoSage does not add ads or tracking to the collection. Review the source in this repository before using a tool with sensitive material.
+Local tools process files in your browser. The [Source & privacy page](https://innosage.co/tools/source/) describes release verification and which network activity is outside the tool code. Some media tools need their bundled browser runtime before they can work without a connection.
 
 ## How do I run the collection locally?
 
@@ -71,3 +71,21 @@ InnoSage DevTools is maintained by [InnoSage LLC](https://innosage.co), a two-pe
 ## License
 
 InnoSage DevTools is available under the [MIT License](LICENSE).
+
+### Text to QR Code
+
+Open `/tools/qrcode`, paste text, and scan the QR with your phone. Pasted text stays in the browser. Anyone who scans the QR image can read its
+contents. Use ordinary text and keep private content out of the address bar.
+
+After installing the locked dependencies (the native gate also prepares the
+BYOS and Worker dependencies), run the real-browser QR round-trip check:
+
+```sh
+npm run build
+npx --no-install wrangler pages dev out --ip 127.0.0.1 --port 8797
+# In a second terminal:
+node --test scripts/qrcode-browser.test.mjs
+```
+
+Set `QR_TEST_CHROME_CHANNEL=chrome` to use installed Chrome if Playwright's
+bundled Chromium isn't installed.
