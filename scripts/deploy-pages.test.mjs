@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { assertPromotion, assertProviderTarget, cloudflareClient, configHash, deploy,
-  deploymentTag, selectDeployment, TARGETS, targetFor, treeHash, verifyRelease } from './deploy-pages.mjs';
+  deploymentTag, resumeProduction, selectDeployment, TARGETS, targetFor, treeHash, verifyRelease } from './deploy-pages.mjs';
 
 const sha = 'a'.repeat(40);
 const identity = { sourceRevision: sha, version: '0.1.1', buildHash: 'b'.repeat(64), configHash: 'c'.repeat(64) };
@@ -129,19 +129,68 @@ test('verification failure never creates or pushes a successful deployment tag',
   assert.ok(!f.calls.some(([cmd, args]) => cmd === 'git' && ['tag', 'push'].includes(args[0]) && args.length > 2 && args[1] !== '--list'));
 });
 
-test('production uploads the same retained staging artifact without rebuilding', async t => {
+function productionFixture(t) {
   const f = fixture(t);
+  const stagingApi = f.api;
+  const id = 'aabbccdd-0000-0000-0000-000000000000';
+  const event = { environment: 'production', id, url: 'https://aabbccdd.innosage-tools.pages.dev',
+    created_on: '2026-10-09T00:00:00Z', latest_stage: { status: 'success' },
+    deployment_trigger: { metadata: { branch: 'main', commit_hash: sha, commit_dirty: false } } };
+  f.api = async suffix => suffix?.includes('env=preview') ? stagingApi(suffix) : suffix ? [event]
+    : { name: 'innosage-tools', production_branch: 'main', canonical_deployment: {
+      id: f.calls.some(([cmd]) => cmd === 'npx') ? id : 'known-good',
+    } };
+  f.publisher = {
+    preflight: () => f.calls.push(['attestation']),
+    publish: async ({ receipt, origins, assertActive }) => {
+      assert.deepEqual(origins, [event.url, 'https://innosage.co']);
+      await assertActive();
+      f.calls.push(['publish', receipt.tag]);
+      return { status: 'published', url: 'https://github.com/verified' };
+    },
+  };
+  return f;
+}
+
+test('production checks provenance before upload and publishes the exact retained build', async t => {
+  const f = productionFixture(t);
   const staged = await deploy('staging', f);
   f.calls.length = 0;
-  f.api = async suffix => suffix ? [{ environment: 'production', id: 'prod', url: 'https://prod.innosage-tools.pages.dev',
-    created_on: '2026-10-09T00:00:00Z', latest_stage: { status: 'success' },
-    deployment_trigger: { metadata: { branch: 'main', commit_hash: sha, commit_dirty: false } } }]
-    : { name: 'innosage-tools', production_branch: 'main', canonical_deployment: { id: 'known-good' } };
   const receipt = await deploy('production', f);
   assert.equal(receipt.buildHash, staged.buildHash);
+  assert.equal(receipt.publication.status, 'published');
   assert.ok(!f.calls.some(([cmd]) => cmd === 'npm'));
   const upload = f.calls.find(([cmd]) => cmd === 'npx')[1];
   assert.equal(upload[upload.indexOf('--branch') + 1], 'main');
+  const effects = f.calls.map(([cmd]) => cmd).filter(cmd => ['attestation', 'npx', 'publish'].includes(cmd));
+  assert.deepEqual(effects, ['attestation', 'npx', 'publish']);
+});
+
+test('publication failure keeps the verified receipt and resumes without another upload', async t => {
+  const f = productionFixture(t);
+  await deploy('staging', f);
+  f.calls.length = 0;
+  const publish = f.publisher.publish;
+  f.publisher.publish = async () => { throw new Error('synthetic GitHub outage'); };
+  await assert.rejects(deploy('production', f), /synthetic GitHub outage.*release:production:resume/);
+  const pending = JSON.parse(readFileSync(join(f.root, '.deploy/latest-production.json')));
+  assert.equal(pending.verified, true);
+  assert.equal(pending.publication.status, 'pending');
+  await assert.rejects(deploy('production', f), /receipt already exists/);
+  f.publisher.publish = publish;
+  assert.equal((await resumeProduction(sha, f)).publication.status, 'published');
+  assert.equal(f.calls.filter(([cmd]) => cmd === 'npx').length, 1);
+  f.api = async () => ({ name: 'innosage-tools', production_branch: 'main', canonical_deployment: { id: 'different' } });
+  await assert.rejects(resumeProduction(sha, f), /no longer identifies the active/);
+});
+
+test('failed provenance preflight leaves production untouched', async t => {
+  const f = productionFixture(t);
+  await deploy('staging', f);
+  f.calls.length = 0;
+  f.publisher.preflight = () => { throw new Error('missing attestation'); };
+  await assert.rejects(deploy('production', f), /missing attestation/);
+  assert.ok(!f.calls.some(([cmd]) => cmd === 'npx' || cmd === 'publish'));
 });
 
 test('missing or changed retained artifacts cannot be promoted', async t => {

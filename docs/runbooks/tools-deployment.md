@@ -126,33 +126,26 @@ browser check on the actual public host.
 
 ## Publish a verified GitHub release record
 
-The production deployment creates the annotated `deploy/production/main/v<VERSION>`
-Git tag after canonical verification. Publish a GitHub Release only for an
-authorized, verified production build. For staging review use a prerelease,
-with the exact staging tag from the receipt. For either release, use the matching
-retained `release.json` and `release-assets.json` as downloadable assets, and
-include the version, full source commit, both SHA-256 values from the manifest,
-deployment manifest URL, and signed build record in the notes.
+Production promotion verifies the retained asset manifest's GitHub Actions
+attestation before upload. After the immutable Pages URL and canonical site
+pass verification, the adapter compares both served release records with the
+retained files and publishes their GitHub Release. The annotated
+`deploy/production/main/v<VERSION>` tag must resolve to the full deployed
+commit. The release includes `release.json`, `release-assets.json`, and a link
+to the attestation. The adapter verifies both asset digests on GitHub before
+publishing and checks public visibility afterwards.
 
-1. Read back `/tools/release.json` and `/tools/release-assets.json` from the
-   canonical production origin or the immutable preview, as applicable. Compare
-   the version, commit, build SHA-256 and asset manifest SHA-256 to the accepted
-   receipt. Compare the downloaded files byte for byte with the retained export
-   and verify the asset manifest attestation using the command above.
-2. Resolve the remote annotated tag to its target commit with
-   `git ls-remote --tags origin "refs/tags/${tag}^{}"`. Require the full SHA to
-   match the deployment's `sourceRevision`. A tag object ID and an artifact
-   SHA-256 identify different objects.
-3. Create a draft against the existing tag with `gh release create "$tag"
-   --verify-tag --draft --notes-file "$notes" "$artifact/release.json"
-   "$artifact/release-assets.json"`. For staging, also set `--prerelease`.
-   Verify the draft's asset digests, then publish it. Leave the repository's
-   latest release selection alone when publishing a prerelease.
-4. In a signed-out browser, open **Source & release** and choose **Check GitHub
-   release**. The page checks that GitHub's annotated tag targets the displayed
-   source commit and compares the release records to the served files. Confirm
-   that the resulting link opens the intended release. Use the independent
-   attestation check above to verify the signature and covered asset bytes.
+To exercise publication against an already verified staging candidate, use its
+retained `.deploy/` directory. This publishes a prerelease against the existing
+staging tag and leaves GitHub's latest production Release selected.
+
+```bash
+npm run release:staging:publish -- <staging-candidate-directory>
+```
+
+In a signed-out browser, open that deployment's **Source & release** page and
+choose **Check GitHub release**. Follow the resulting link and verify the
+commit. The attestation is independently verifiable with the command above.
 
 ## Hosted privacy check
 
@@ -217,10 +210,18 @@ delivery contract. Never just relabel latest main as the accepted candidate.
 Before upload, the live previous production ID is captured in
 `.deploy/rollback-before-latest.json`. After publishing the same export to main,
 verify both the immutable Pages URL and canonical `https://innosage.co` routes.
-The receipt and success tag are written only after verification. Tag-push failure
-is not deployment failure/rollback: inspect provider state and retry the same
-candidate safely. A failed verification may leave a deployed candidate; never
-report success or blindly retry a changed build.
+Have an authenticated GitHub CLI with release write access and Git credentials
+that can push the deployment tag. If Pages verifies and GitHub publication
+fails, the per-commit production receipt records the pending publication.
+Keep the accepted artifact and receipt, then retry publication by full source
+SHA. This rechecks the active deployment and exact attested artifact.
+
+```bash
+npm run release:production:resume -- <full-source-sha>
+```
+
+A verification failure can leave a candidate on Pages. Check the provider
+deployment and canonical site before retrying.
 
 ## Rollback
 

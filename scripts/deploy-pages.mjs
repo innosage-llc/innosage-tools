@@ -3,9 +3,10 @@
 // no Firebase deployment code or private agentic-core dependency is required.
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { annotatedTag, createReleasePublisher } from './deploy-github-release.mjs';
 import { makeAssetManifest, sha256 } from './tools-export.mjs';
 
 export const PROJECT = 'innosage-tools';
@@ -88,7 +89,7 @@ export function selectDeployment(deployments, target, sha) {
 function command(root, executable, args, capture = false) {
   const result = spawnSync(executable, args, { cwd: root, encoding: 'utf8',
     stdio: capture ? ['ignore', 'pipe', 'pipe'] : 'inherit' });
-  if (result.error || result.status !== 0) throw new Error(`${executable} failed; no successful release tag was created.`);
+  if (result.error || result.status !== 0) throw new Error(`${executable} ${args.slice(0, 2).join(' ')} failed.`);
   return capture ? result.stdout.trim() : '';
 }
 
@@ -109,7 +110,9 @@ export function cloudflareClient(env = process.env, request = fetch) {
 
 function writeJson(path, value) {
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
+  const temporary = `${path}.${process.pid}.tmp`;
+  writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`);
+  renameSync(temporary, path);
 }
 
 export async function verifyRelease(origin, identity, request = fetch) {
@@ -198,12 +201,7 @@ export async function deploy(environment, options = {}) {
   if (localTag && git(['rev-parse', `${tag}^{commit}`]) !== sha) {
     throw new Error('Local deployment version tag belongs to another source revision.');
   }
-  const remoteTag = git(['ls-remote', '--tags', 'origin', `refs/tags/${tag}`]);
-  if (remoteTag && !remoteTag.startsWith(`${sha}\t`) && !remoteTag.includes(`${sha}`)) {
-    // Annotated tag IDs are not commit IDs. Resolve the peeled remote ref below.
-    const peeled = git(['ls-remote', '--tags', 'origin', `refs/tags/${tag}^{}`]);
-    if (!peeled.startsWith(`${sha}\t`)) throw new Error('Deployment version tag already belongs to another source revision.');
-  }
+  const remoteTag = annotatedTag(run, tag, sha);
   const api = options.api || cloudflareClient(options.env || process.env);
   const project = await api();
   assertProviderTarget(project, target);
@@ -228,9 +226,17 @@ export async function deploy(environment, options = {}) {
     throw new Error('Retained release artifact/source/config identity changed; do not promote it.');
   }
   const receiptPath = join(root, '.deploy', `latest-${environment}.json`);
+  const publisher = options.publisher || createReleasePublisher(run);
   if (environment === 'production') {
+    if (existsSync(join(dirname(artifact), 'production-receipt.json'))) {
+      throw new Error(`Production receipt already exists. Run npm run release:production:resume -- ${sha}.`);
+    }
     const staged = JSON.parse(readFileSync(join(root, '.deploy', 'latest-staging.json'), 'utf8'));
     assertPromotion(staged, identity);
+    if (!remoteTag && localTag && git(['cat-file', '-t', `refs/tags/${tag}`]) !== 'tag') {
+      throw new Error('The local production release tag must be annotated.');
+    }
+    publisher.preflight({ artifact, identity, tag });
   }
   const previousProduction = project.canonical_deployment?.id || null;
   const rollback = { capturedAt: new Date().toISOString(), project: PROJECT, previousProductionDeploymentId: previousProduction };
@@ -239,14 +245,21 @@ export async function deploy(environment, options = {}) {
   run('npx', ['--no-install', 'wrangler', 'pages', 'deploy', artifact,
     '--project-name', PROJECT, '--branch', target.branch, '--commit-hash', sha, '--commit-dirty=false']);
   const deployments = await api(`/deployments?env=${target.providerEnvironment}&per_page=20`);
-  const deployed = selectDeployment(deployments, target, sha);
+  const deployed = selectDeployment(deployments.filter(item => item.id !== previousProduction), target, sha);
   if (!deployed) throw new Error('No successful deployment matches the exact source and target; no success tag created.');
   const verify = options.verify || verifyRelease;
   const checks = await verify(deployed.url, identity);
-  if (environment === 'production') await verify('https://innosage.co', identity);
+  if (environment === 'production') {
+    await assertActiveProduction(api, deployed.id);
+    await verify(PRODUCTION_ORIGIN, identity);
+    await assertActiveProduction(api, deployed.id);
+  }
   const receipt = { ...identity, project: PROJECT, environment, providerEnvironment: target.providerEnvironment,
     branch: target.branch, deploymentId: deployed.id, url: deployed.url, deployedAt: deployed.created_on,
     tag, verified: true, checks, previousProductionDeploymentId: previousProduction };
+  if (environment === 'production') {
+    return publishProduction({ root, artifact, receipt, publisher, api });
+  }
   writeJson(receiptPath, receipt);
   writeJson(join(dirname(artifact), `${environment}-receipt.json`), receipt);
   if (!remoteTag) {
@@ -254,6 +267,86 @@ export async function deploy(environment, options = {}) {
     run('git', ['push', 'origin', `refs/tags/${tag}`]);
   }
   return receipt;
+}
+
+const PRODUCTION_ORIGIN = 'https://innosage.co';
+
+function previewOrigin(receipt) {
+  if (!/^[a-f0-9]{8}-[a-f0-9-]{27}$/.test(receipt.deploymentId) ||
+      receipt.url !== `https://${receipt.deploymentId.slice(0, 8)}.${PROJECT}.pages.dev`) {
+    throw new Error('The receipt must identify the immutable Tools Pages deployment URL.');
+  }
+  return receipt.url;
+}
+
+async function assertActiveProduction(api, id) {
+  const project = await api();
+  assertProviderTarget(project, TARGETS.production);
+  if (project.canonical_deployment?.id !== id) {
+    throw new Error('The receipt no longer identifies the active production deployment.');
+  }
+}
+
+async function publishProduction({ root, artifact, receipt, publisher, api }) {
+  const save = publication => {
+    const result = { ...receipt, publication };
+    writeJson(join(dirname(artifact), 'production-receipt.json'), result);
+    writeJson(join(root, '.deploy/latest-production.json'), result);
+    return result;
+  };
+  if (receipt.publication?.status !== 'published') save({ status: 'pending' });
+  try {
+    const assertActive = () => assertActiveProduction(api, receipt.deploymentId);
+    const publication = await publisher.publish({ artifact, receipt,
+      origins: [previewOrigin(receipt), PRODUCTION_ORIGIN], assertActive });
+    await assertActive();
+    return save(publication);
+  } catch (error) {
+    throw new Error(`Pages deployment ${receipt.deploymentId} passed verification. GitHub publication was not confirmed: ${error.message} Run npm run release:production:resume -- ${receipt.sourceRevision} to retry publication without another upload.`);
+  }
+}
+
+export async function resumeProduction(sha, options = {}) {
+  if (!/^[a-f0-9]{40}$/.test(sha || '')) throw new Error('Resume requires the full source SHA from the production receipt.');
+  const root = options.root || process.cwd();
+  const folder = join(root, '.deploy/releases', sha);
+  const artifact = join(folder, 'out');
+  const receipt = JSON.parse(readFileSync(join(folder, 'production-receipt.json'), 'utf8'));
+  if (receipt.project !== PROJECT || receipt.environment !== 'production' || receipt.branch !== 'main' ||
+      receipt.providerEnvironment !== 'production' || receipt.sourceRevision !== sha || receipt.verified !== true ||
+      receipt.tag !== deploymentTag('production', receipt.version, 'main', sha) || treeHash(artifact) !== receipt.buildHash) {
+    throw new Error('Production receipt and retained artifact must match the verified deployment.');
+  }
+  const api = options.api || cloudflareClient(options.env || process.env);
+  const verify = options.verify || verifyRelease;
+  await assertActiveProduction(api, receipt.deploymentId);
+  await verify(previewOrigin(receipt), receipt);
+  await verify(PRODUCTION_ORIGIN, receipt);
+  const run = options.run || ((executable, args, capture) => command(root, executable, args, capture));
+  const publisher = options.publisher || createReleasePublisher(run);
+  publisher.preflight({ artifact, identity: receipt, tag: receipt.tag });
+  return publishProduction({ root, artifact, receipt, publisher, api });
+}
+
+async function publishStaging(candidateDirectory) {
+  if (!candidateDirectory) throw new Error('Provide the retained staging candidate directory.');
+  const directory = resolve(candidateDirectory);
+  const receipt = JSON.parse(readFileSync(join(directory, 'latest-staging.json'), 'utf8'));
+  const branch = typeof receipt.tag === 'string' && receipt.tag.split('/').slice(2, -1).join('/');
+  if (!branch || receipt.tag !== receipt.stagingTag ||
+      receipt.tag !== deploymentTag('staging', receipt.version, branch, receipt.sourceRevision)) {
+    throw new Error('The staging success tag does not match the verified source.');
+  }
+  const artifact = join(directory, 'releases', receipt.sourceRevision, 'out');
+  const identity = JSON.parse(readFileSync(join(artifact, 'release.json'), 'utf8'));
+  assertPromotion(receipt, identity);
+  if (treeHash(artifact) !== receipt.buildHash) throw new Error('Retained staging artifact has changed.');
+  const origin = previewOrigin(receipt);
+  await verifyRelease(origin, receipt);
+  const publisher = createReleasePublisher((executable, args, capture) => command(process.cwd(), executable, args, capture));
+  publisher.preflight({ artifact, identity: receipt, tag: receipt.tag, prerelease: true });
+  const publication = await publisher.publish({ artifact, receipt, origins: [origin] });
+  return { ...receipt, publication };
 }
 
 async function main() {
@@ -264,7 +357,10 @@ async function main() {
     if (receipt.environment !== 'staging') throw new Error('Expected a staging receipt.');
     process.stdout.write(`${JSON.stringify(await verifyRelease(origin || receipt.url, receipt), null, 2)}\n`);
   } else {
-    process.stdout.write(`${JSON.stringify(await deploy(mode), null, 2)}\n`);
+    const result = mode === 'resume-production' ? await resumeProduction(origin)
+      : mode === 'publish-staging' ? await publishStaging(origin)
+      : await deploy(mode);
+    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
   }
 }
 
