@@ -1,6 +1,6 @@
 {
   "name": "innosage-tools",
-  "version": "0.1.20",
+  "version": "0.1.21",
   "type": "module",
   "private": true,
   "scripts": {
@@ -72,6 +72,7 @@
     "@tailwindcss/typography": "^0.5.19",
     "@types/react-syntax-highlighter": "^15.5.13",
     "fix-webm-duration": "^1.0.6",
+    "jsqr": "1.4.0",
     "konva": "10.9.0",
     "lucide-react": "^0.563.0",
     "next": "16.1.6",
@@ -96,7 +97,6 @@
     "eslint": "^9",
     "eslint-config-next": "16.1.6",
     "husky": "^9.1.7",
-    "jsqr": "1.4.0",
     "oxlint": "^1.48.0",
     "playwright": "1.62.1",
     "pngjs": "5.0.0",

@@ -28,8 +28,6 @@ jobs:
         run: npm ci
       - name: Install locked browser for IndexedDB checks
         run: npx --no-install playwright install --with-deps chromium --only-shell
-      - name: Verify LAN Share in two browsers
-        run: bash scripts/verify-lan-share.sh
       - name: Run repository checks
         run: bash scripts/gatekeeper.sh
 

@@ -1,31 +1,13 @@
-# 同桌传 · 技术方案与交付计划 r3 · 发现修正
+# 同桌传 · 双二维码技术方案
 
-本文件记录 [PRD r3](README.md) 的实现决策。PRD 定义体验和验收，本文件记录发现、直传、费用与验证。
+[PRD](README.md) 定义同一静态网页的双二维码配对、双向聊天和断开。
 
-## 无需邀请链接的发现
+- 浏览器生成 WebRTC DataChannel offer 和 answer，在有限等待期收集候选后，将 SDP 压缩放进各自的短时二维码。回应码绑定到原邀请。扫码在当前标签页使用相机，扫描完成后关闭相机。
+- 同网使用浏览器可达的候选，跨网使用 WebRTC 示例中的公开 STUN 地址尝试发现公网映射。STUN 会看到网络地址。文件和消息通过加密的数据通道传输。网络必须允许直连；首版无 TURN 中转。
+- 文件通过限定大小的分块发送，接收端校验大小和 SHA-256。会话数据仅在页面内存中。任一端断开时通知对端结束会话并释放连接、二维码、文件块及下载 URL。
+- 旧 WebRTC 版本通过 Cloudflare 交换信令。此前 FlyClash 实测只有 VPN 网卡候选且直连未能建立。新的配对通道消除云端信令，跨网候选扩展连通范围，VPN 原样配置的兼容性仍以实机结果为准。
+- 参考 demo 的 offer/answer 概念。网页起始界面直接生成配对码。双方共用聊天界面，通过角色无关的收发及断开操作完成会话。可保存 PNG 和导入图片，远端配对无需把回应码交给新的标签页。
 
-```mermaid
-flowchart LR
-  A[浏览器 A] <-->|临时名册和加密信令| S[现有 staging Worker 与休眠 DO]
-  B[浏览器 B] <-->|临时名册和加密信令| S
-  A <-->|WebRTC 局域网直连：设备名、对话、文件| B
-```
+`LAN_SHARE_E2E=stun node scripts/verify-tools-privacy.mjs` 用系统 Chrome 验证导入和相机扫描、双向收发、拒收及两端断开。常规 CI 用 Chromium 本机候选执行同一旅程，不依赖公开 STUN。STUN 本机测试与不同公网网络的双设备验收分别记录。
 
-- 用户点击发现后进入同一个 staging 临时名册。最多 12 个在线连接，浏览器只收到随机 ID 和临时公钥。退出后从名册移除，无数据库名册或应用日志。Cloudflare 观察到的 IPv4 出口或 IPv6 `/64` 仅决定允许交换哪类候选，不能把两台设备隔离到不同名册。
-- 浏览器通过临时 P‑256 公钥派生 AES-GCM 信令密钥，点对点加密 SDP。不同出口之间只交换浏览器生成的 mDNS `.local` 候选，过滤原始私网地址、公网候选及备用地址。同出口可以协商私网 host 候选。只有开启 WebRTC 局域网直连后才互换设备显示名并列入附近列表。没有 STUN、TURN 或数据中转。
-- 任意设备配对仍需点选和对方同意，浏览器一次只打开一个对话。已接收文件校验 SHA-256 后才报告收到，再由用户保存。聊天、文件名和文件字节走浏览器直连。
-- 两台设备经不同公网出口不再进不了同一名册。跨出口时若浏览器没有提供可用的 mDNS 候选，或访客网络／VPN 阻断设备互访，直连可能仍无法建立。页面区分未收到在线请求与已收到但无法直连。
-
-## 直连协商修正
-
-r4 在候选收集的固定三秒窗口内拿不到可发送地址时，中止了整个会话。这个条件会漏掉较晚出现的候选，也会挡住只需一侧发送候选就能建立的直连。r5 先交换不含候选的 SDP，再把允许的候选逐个加密发送。保持候选过滤，无 STUN 服务和 TURN 中转。新增失败时可手动复制的连接诊断，只包含方式、候选计数和连接阶段，无 IP、设备名或文件内容。
-
-## 费用、兼容与发布
-
-复用 Free staging Worker 和 SQLite DO。两个浏览器各开一条 WebSocket，数据收发无需额外 Worker 调用。不新建付费绑定、不升级计划、不部署生产。现有 r2 私密房间协议暂保留，便于旧 staging 页面过渡。
-
-1. 本地验证发现分组、服务端名册、信令隔离和候选边界。先验证 r3 的 IPv4 与 IPv6 出口隔离能复现，r4 能互相收到候选且不能跨出口发布私网 IP。再在 CI 中从同一个普通地址打开独立浏览器，不交换 URL fragment，直接发现后测试主动配对、拒绝、文字与文件校验。
-2. 发布兼容的房间服务和新版静态 staging 页面，并核对实际发现服务能返回同组候选、允许不同出口交换匿名候选。
-3. Founder 验收同一 Wi‑Fi 上的 iPhone Safari ↔ Android Chrome。失败时先区分无法进入同组和同组无法直连。首次验收仍使用真实设备。
-
-[Cloudflare 连接 IP](https://developers.cloudflare.com/fundamentals/reference/http-headers/#cf-connecting-ip) · [WebRTC 规范](https://www.w3.org/TR/webrtc/) · [Cloudflare DO 用量](https://developers.cloudflare.com/durable-objects/platform/pricing/)
+[WebRTC 连接指南](https://webrtc.org/getting-started/peer-connections)

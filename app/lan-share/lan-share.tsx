@@ -1,195 +1,267 @@
 "use client";
 
-import { FileUp, Laptop, Radio, Send } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import { LanDiscovery, type NearbyDevice } from "./discovery";
-import { type LanPeer, type Transfer } from "./peer";
+import { useCallback, useEffect, useRef, useState } from "react";
+import Image from "next/image";
+import { PeerChat, type ChatView, type Transfer } from "./chat";
+import { iceServers, invitationLifetime, invitationQr, localSdp, readInvitation } from "./pairing";
+import { readQrImage, Scanner } from "./scanner";
 
-const button = "inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-teal-700 disabled:opacity-50";
-const primary = `${button} bg-[#12655e] text-white hover:bg-[#0d554d]`;
-const secondary = `${button} bg-[#edf4f0] text-[#15463e] hover:bg-[#e2eeea]`;
-const textInput = "min-h-11 w-full rounded-xl border border-[#cbdad5] bg-white px-3 py-2 text-[#142825] focus:outline-2 focus:outline-offset-2 focus:outline-teal-700";
-
-function deviceName() {
-  const ua = navigator.userAgent;
-  if (/iPhone|iPad/.test(ua)) return /iPad/.test(ua) ? "iPad" : "iPhone";
-  if (/Android/.test(ua)) return "Android";
-  if (/Windows/.test(ua)) return "Windows";
-  if (/Macintosh/.test(ua)) return "Mac";
-  return "浏览器";
-}
-
-const phases = {
+type Phase = "idle" | "offer" | "answer" | "connecting" | "chat";
+type Session = {
+  pc: RTCPeerConnection;
+  signal: AbortController;
+  id: string;
+  expires: number;
+  role: "offer" | "answer";
+  timer?: ReturnType<typeof setTimeout>;
+  chat?: PeerChat;
+};
+const emptyChat: ChatView = { messages: [], note: "" };
+const base = "inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 disabled:opacity-50";
+const primary = `${base} bg-[#12655e] text-white hover:bg-[#0d554d]`;
+const secondary = `${base} bg-[#edf4f0] text-[#15463e] hover:bg-[#e2eeea]`;
+const filePhases = {
   offered: "等待接收确认", sending: "正在发送", receiving: "正在接收", received: "文件已接收",
   declined: "已拒收", cancelled: "已取消", failed: "传输失败，未确认送达",
 };
+const connectionError = "无法建立直连。请检查网络后重新配对。";
 
-function FileRow({ file, mine, getPeer }: { file: Transfer; mine?: boolean; getPeer: () => LanPeer | undefined }) {
-  const live = file.phase === "receiving" || file.phase === "sending";
+function FileTransfer({ file, mine, chat }: { file: Transfer; mine?: boolean; chat?: PeerChat }) {
+  const active = file.phase === "sending" || file.phase === "receiving";
   return (
-    <section className="border-t border-[#dce6e1] py-4" aria-label={mine ? "发送文件" : "接收文件"}>
-      <p className="break-all text-sm font-semibold">{file.name}</p>
-      <p className="mt-1 text-sm text-[#49605a]" role="status">
-        {file.size < 1024 ? `${file.size} B` : `${(file.size / 1024).toFixed(1)} KiB`} · {file.phase === "received" && !mine ? "已校验 · 可以保存" : phases[file.phase]}
+    <section className="border-t border-zinc-200 py-3" aria-label={mine ? "发送文件" : "收到文件"}>
+      <p className="break-all font-medium">{file.name}</p>
+      <p className="mt-1 text-sm text-zinc-600" role="status">
+        {file.size.toLocaleString()} B · {filePhases[file.phase]}
       </p>
-      {live && <progress className="mt-2 h-2 w-full accent-[#12655e]" aria-label="文件传输进度" max={file.size || 1} value={file.bytes} />}
+      {active && <progress className="mt-2 w-full accent-teal-700" aria-label="文件传输进度" max={file.size || 1} value={file.bytes} />}
       <div className="mt-2 flex flex-wrap gap-2 empty:hidden">
         {file.phase === "offered" && !mine && <>
-          <button type="button" className={primary} onClick={() => getPeer()?.acceptFile(true)}>接收文件</button>
-          <button type="button" className={secondary} onClick={() => getPeer()?.acceptFile(false)}>拒收</button>
+          <button className={primary} onClick={() => chat?.acceptFile(true)}>接收文件</button>
+          <button className={secondary} onClick={() => chat?.acceptFile(false)}>拒收</button>
         </>}
-        {(live || (mine && file.phase === "offered")) && <button type="button" className={secondary} onClick={() => getPeer()?.cancelFile(mine ? "outgoing" : "incoming")}>取消传输</button>}
+        {(active || (mine && file.phase === "offered")) && (
+          <button className={secondary} onClick={() => chat?.cancelFile(mine ? "outgoing" : "incoming")}>取消传输</button>
+        )}
         {file.url && <a className={primary} href={file.url} download={file.name}>保存文件</a>}
       </div>
     </section>
   );
 }
 
-export default function LanShare() {
-  const [name, setName] = useState("");
-  const [discovering, setDiscovering] = useState(false);
-  const [status, setStatus] = useState("");
-  const [diagnostic, setDiagnostic] = useState("");
-  const [devices, setDevices] = useState<NearbyDevice[]>([]);
-  const [selected, setSelected] = useState("");
-  const [draft, setDraft] = useState("");
-  const [notice, setNotice] = useState("");
-  const discovery = useRef<LanDiscovery | null>(null);
-  const file = useRef<HTMLInputElement>(null);
-  const current = devices.find(item => item.id === selected && item.view.chat !== "idle") ??
-    devices.find(item => item.view.chat === "invited") ?? devices.find(item => item.id === selected);
-  const view = current?.view;
-  const peer = () => current && discovery.current?.get(current.id);
+function closeSession(session: Session | null, notify = false) {
+  if (!session) return false;
+  session.signal.abort();
+  clearTimeout(session.timer);
+  const interrupted = session.chat?.release(notify) ?? false;
+  if (notify && session.chat) {
+    // Give the ordered channel a moment to deliver the disconnect before closing the transport.
+    setTimeout(() => session.pc.close(), 700);
+  } else session.pc.close();
+  return interrupted;
+}
 
-  useEffect(() => {
-    const stop = () => discovery.current?.close();
-    const restore = (event: PageTransitionEvent) => {
-      if (!event.persisted) return;
-      setDiscovering(false);
-      setDevices([]);
-      setSelected("");
-      setDraft("");
-      setNotice("");
-    };
-    window.addEventListener("pagehide", stop);
-    window.addEventListener("pageshow", restore);
-    return () => {
-      window.removeEventListener("pagehide", stop);
-      window.removeEventListener("pageshow", restore);
-      stop();
-    };
+export default function LanShare() {
+  const [phase, setPhase] = useState<Phase>("offer");
+  const [qr, setQr] = useState<Awaited<ReturnType<typeof invitationQr>> | null>(null);
+  const [scanning, setScanning] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [view, setView] = useState(emptyChat);
+  const [draft, setDraft] = useState("");
+  const session = useRef<Session | null>(null);
+  const scanVersion = useRef(0);
+
+  const finish = useCallback((message: string, notify = false) => {
+    const previous = session.current;
+    session.current = null;
+    const interrupted = closeSession(previous, notify);
+    scanVersion.current++;
+    setPhase("idle");
+    setQr(null);
+    setScanning(false);
+    setView(emptyChat);
+    setDraft("");
+    setNotice(interrupted ? `${message} 文件传输已中断。` : message);
   }, []);
 
-  function stop() {
-    discovery.current?.close();
-    discovery.current = null;
-    setDiscovering(false);
-    setDiagnostic("");
-    setDevices([]);
-    setSelected("");
-    setDraft("");
+  const start = useCallback(async (invitation?: Awaited<ReturnType<typeof readInvitation>>) => {
+    const previous = session.current;
+    session.current = null;
+    closeSession(previous);
+    setQr(null);
     setNotice("");
-  }
+    setPhase(invitation ? "answer" : "offer");
 
-  async function start() {
-    stop();
-    setStatus("正在开始发现…");
-    setDiscovering(true);
-    const next = new LanDiscovery(name.trim() || deviceName(), update => {
-      setDevices(update.devices);
-      setStatus(update.status);
-      setDiagnostic(update.diagnostic);
-    });
-    discovery.current = next;
-    try { await next.start(); }
-    catch {
-      if (discovery.current !== next) return;
-      stop();
-      setNotice("此浏览器无法开始发现。请在安全连接中使用较新的浏览器。");
+    let next: Session | undefined;
+    try {
+      const pc = new RTCPeerConnection({ iceServers });
+      const role = invitation ? "answer" : "offer";
+      const current: Session = {
+        pc, role, signal: new AbortController(),
+        id: invitation?.id ?? crypto.randomUUID(),
+        expires: invitation?.expires ?? Date.now() + invitationLifetime,
+      };
+      next = current;
+      session.current = next;
+      const onChannel = (channel: RTCDataChannel) => {
+        if (channel.label !== "tablesend-qr-v1" || session.current !== current || current.chat) {
+          channel.close();
+          return;
+        }
+        const connect = () => {
+          if (session.current !== current || current.chat) return;
+          clearTimeout(current.timer);
+          scanVersion.current++;
+          setScanning(false);
+          setQr(null);
+          setNotice("");
+          current.chat = new PeerChat(channel, setView, () => finish("对方已断开连接。"));
+          setPhase("chat");
+        };
+        channel.onopen = connect;
+        channel.onclose = () => { if (session.current === current) finish("连接已断开。"); };
+        if (channel.readyState === "open") connect();
+      };
+      pc.onconnectionstatechange = () => {
+        if (session.current !== current) return;
+        if (pc.connectionState === "failed" || pc.connectionState === "closed" || pc.connectionState === "disconnected") {
+          finish(current.chat ? "连接已断开。" : connectionError);
+        }
+      };
+      current.timer = setTimeout(() => finish("配对码已过期，请重新生成。"), Math.max(0, current.expires - Date.now()));
+      if (invitation) {
+        pc.ondatachannel = ({ channel }) => onChannel(channel);
+        await pc.setRemoteDescription({ type: "offer", sdp: invitation.sdp });
+      } else onChannel(pc.createDataChannel("tablesend-qr-v1"));
+      const sdp = await localSdp(pc, role, current.signal.signal);
+      const code = await invitationQr({ type: role, id: current.id, expires: current.expires, sdp });
+      if (session.current === current && !current.chat) setQr(code);
+    } catch (error) {
+      if (session.current === (next ?? null)) {
+        finish(error instanceof Error && error.message.startsWith("配对") ? error.message : connectionError);
+      }
     }
-  }
+  }, [finish]);
 
-  async function copy(text: string, label: string) {
-    try { await navigator.clipboard.writeText(text); setNotice(label); }
-    catch { setNotice("复制失败，请选中文字后手动复制。"); }
-  }
+  useEffect(() => {
+    void start();
+    const onPageHide = () => finish("连接已断开。");
+    window.addEventListener("pagehide", onPageHide);
+    return () => {
+      window.removeEventListener("pagehide", onPageHide);
+      const previous = session.current;
+      session.current = null;
+      closeSession(previous);
+    };
+  }, [finish, start]);
 
+  const scanCode = useCallback(async (code: string) => {
+    const attempt = ++scanVersion.current;
+    setScanning(false);
+    setNotice("");
+    const current = session.current;
+    if (!current || current.chat || current.role === "answer" || current.pc.signalingState !== "have-local-offer") return;
+    try {
+      const remote = await readInvitation(code);
+      if (attempt !== scanVersion.current || session.current !== current || current.chat) return;
+      if (remote.type === "offer") {
+        if (remote.id === current.id) throw new Error("请扫描对方的二维码。");
+        await start(remote);
+      } else {
+        if (current.role !== "offer" || remote.id !== current.id || remote.expires !== current.expires ||
+            current.pc.signalingState !== "have-local-offer") throw new Error("回应码与本次配对不匹配。");
+        setQr(null);
+        setPhase("connecting");
+        clearTimeout(current.timer);
+        current.timer = setTimeout(() => finish(connectionError), 22_000);
+        try { await current.pc.setRemoteDescription({ type: "answer", sdp: remote.sdp }); }
+        catch { if (session.current === current) finish(connectionError); }
+      }
+    } catch (error) {
+      if (attempt === scanVersion.current && session.current === current) {
+        setNotice(error instanceof Error && /[\u4e00-\u9fff]/.test(error.message) ? error.message : "无法读取配对码。");
+      }
+    }
+  }, [finish, start]);
+
+  const chat = session.current?.chat;
   return (
-    <div lang="zh-CN" className="mx-auto my-8 max-w-5xl rounded-[28px] border border-[#dce6e1] bg-[#f8fbf9] px-5 py-7 text-[#142825] sm:my-12 sm:px-9 sm:py-10">
-      <header className="border-b border-[#dce6e1] pb-6">
-        <div className="mb-3 flex size-11 items-center justify-center rounded-2xl bg-[#deeee7] text-[#155a50]"><Radio aria-hidden="true" size={21} strokeWidth={1.6} /></div>
-        <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">同桌传</h1>
-        <p className="mt-2 text-sm text-[#49605a]">发现同一 Wi‑Fi 上的设备，互发文字和文件。</p>
+    <section className="mx-auto w-full max-w-xl px-5 py-10 text-zinc-900 sm:py-16">
+      <header className="flex items-center justify-between gap-3">
+        <h1 className="text-3xl font-semibold tracking-tight">同桌传</h1>
+        {phase === "chat" && <button className={secondary} onClick={() => finish("已断开连接。", true)}>断开连接</button>}
       </header>
-      <div className="grid lg:grid-cols-[minmax(230px,1fr)_minmax(0,1.65fr)]">
-        <section className="min-w-0 border-b border-[#dce6e1] py-6 lg:border-r lg:border-b-0 lg:pr-6" aria-labelledby="nearby-heading">
-          <h2 id="nearby-heading" className="text-lg font-semibold">附近设备</h2>
-          {!discovering ? <form className="mt-4 space-y-3" onSubmit={event => { event.preventDefault(); void start(); }}>
-            <label className="block text-sm text-[#49605a]">设备名称 <span className="text-xs">（选填）</span>
-              <input className={`${textInput} mt-1.5`} placeholder="例如 小林的手机" maxLength={48} value={name} onChange={event => setName(event.target.value)} />
-            </label>
-            <button type="submit" className={primary}>开始发现</button>
-          </form> : <div className="mt-4 space-y-3">
-            <p className="text-sm leading-6 text-[#49605a]" role="status">{status}</p>
-            <ul aria-label="可配对设备" className="divide-y divide-[#dce6e1]">
-              {devices.map(device => <li key={device.id} className="flex min-h-14 items-center gap-3 py-2">
-                <Laptop aria-hidden="true" size={18} className="shrink-0 text-[#12655e]" />
-                <div className="min-w-0 flex-1"><span className="break-words font-medium">{device.view.peer}</span>
-                  <span className="block text-xs text-[#49605a]">{device.id.slice(-4).toUpperCase()}</span></div>
-                {device.view.chat === "idle" && <button type="button" className={primary}
-                  disabled={view?.chat === "waiting" || view?.chat === "open"}
-                  aria-label={`配对 ${device.view.peer}`} onClick={() => {
-                    setSelected(device.id);
-                    setDraft("");
-                    setNotice("");
-                    discovery.current?.get(device.id)?.invite();
-                  }}>配对</button>}
-                {device.view.chat === "invited" && <span className="text-sm text-[#49605a]">配对请求</span>}
-              </li>)}
-            </ul>
-            {diagnostic && <button type="button" className={secondary} onClick={() => void copy(diagnostic, "诊断已复制。")}>复制连接诊断</button>}
-            {!view || view.chat === "idle" ? <button type="button" className={button} onClick={() => void start()}>重新发现</button> : null}
-            <button type="button" className={button} onClick={stop}>退出发现</button>
-          </div>}
-        </section>
-        <section className="min-w-0 py-6 lg:pl-7" aria-labelledby="chat-heading">
-          <h2 id="chat-heading" className="text-lg font-semibold">临时对话</h2>
-          {(!view || view.chat === "idle") && <p className="mt-3 text-sm leading-6 text-[#49605a]">两台设备打开同一个网页并开始发现，然后选中对方配对。</p>}
-          {view?.chat === "waiting" && <p className="mt-4 text-sm" role="status">正在等待对方同意…</p>}
-          {view?.chat === "invited" && <div className="mt-4">
-            <p className="mb-3 text-sm">{view.peer} 想和你互传文字或文件。</p>
-            <div className="flex gap-2"><button type="button" className={primary} onClick={() => { if (current) setSelected(current.id); peer()?.answer(true); }}>同意对话</button>
-              <button type="button" className={secondary} onClick={() => peer()?.answer(false)}>拒绝对话</button></div>
-          </div>}
-          {view?.chat === "open" && <>
-            <div className="mt-2 flex items-center justify-between gap-2"><p className="text-sm text-[#49605a]">与 {view.peer} 的对话</p>
-              <button type="button" className={button} onClick={() => { peer()?.leaveChat(); setDraft(""); setNotice(""); }}>结束对话</button></div>
-            <ul aria-label="消息" className="mt-3 max-h-72 overflow-y-auto py-2">
-              {view.messages.map(message => <li className={`mb-2 flex ${message.mine ? "justify-end" : "justify-start"}`} key={message.id}>
-                <div className={`max-w-[90%] min-w-0 rounded-2xl px-3 py-2 ${message.mine ? "bg-[#dcefe6]" : "bg-white"}`}>
-                  <p className="text-sm whitespace-pre-wrap wrap-anywhere">{message.text}</p>
-                  <div className="mt-0.5 flex items-center gap-2 text-xs text-[#49605a]">
-                    {message.mine && <span>{message.delivered ? "已送达" : "待确认"}</span>}
-                    <button type="button" className="min-h-11 px-1 font-medium text-[#155a50]" onClick={() => void copy(message.text, "消息已复制。")}>复制</button>
-                  </div>
-                </div>
-              </li>)}
-            </ul>
-            {view.incoming && <FileRow file={view.incoming} getPeer={peer} />}
-            {view.outgoing && <FileRow file={view.outgoing} getPeer={peer} mine />}
-            <form className="mt-2 flex flex-wrap items-end gap-2 border-t border-[#dce6e1] pt-4" onSubmit={event => { event.preventDefault(); if (peer()?.text(draft)) setDraft(""); }}>
-              <label className="min-w-40 flex-1 text-sm text-[#49605a]">消息
-                <textarea className={`${textInput} mt-1.5 block resize-y`} rows={2} placeholder="写一条消息" value={draft} maxLength={4000} onChange={event => setDraft(event.target.value)} />
-              </label>
-              <button type="button" className={secondary} onClick={() => file.current?.click()} disabled={view.outgoing?.phase === "offered" || view.outgoing?.phase === "sending"}><FileUp aria-hidden="true" size={16} />选择文件</button>
-              <button type="submit" className={primary} disabled={!draft.trim()}><Send aria-hidden="true" size={16} />发送</button>
-              <input type="file" aria-label="要发送的文件" ref={file} hidden onChange={event => { const picked = event.target.files?.[0]; if (picked) void peer()?.offer(picked); event.target.value = ""; }} />
-            </form>
-          </>}
-          {(notice || view?.note) && <p className="mt-3 text-sm text-[#49605a]" role="status">{notice || view?.note}</p>}
-        </section>
-      </div>
-      <footer className="border-t border-[#dce6e1] pt-4 text-xs leading-5 text-[#49605a]">开始发现需要联网。消息与文件由设备在局域网内直传。每份文件最多 64 MiB。</footer>
-    </div>
+      {notice && <p className="mt-4 text-sm text-zinc-700" role="status">{notice}</p>}
+      {phase === "chat" ? (
+        <div className="mt-4 space-y-4">
+          <p role="status" className="text-sm font-medium text-teal-800">已连接</p>
+          <ul aria-label="聊天记录" className="max-h-[45vh] space-y-2 overflow-auto">
+            {view.messages.map(message => (
+              <li key={message.id} className={message.mine ? "text-right" : "text-left"}>
+                <p className="inline-block max-w-[90%] whitespace-pre-wrap break-words rounded-xl bg-[#edf4f0] px-3 py-2 text-left">{message.text}</p>
+                {message.mine && message.delivered && <p className="mt-1 text-xs text-zinc-500">已送达</p>}
+              </li>
+            ))}
+          </ul>
+          {view.incoming && <FileTransfer file={view.incoming} chat={chat} />}
+          {view.outgoing && <FileTransfer file={view.outgoing} mine chat={chat} />}
+          {view.note && <p role="status" className="text-sm">{view.note}</p>}
+          <form className="flex items-end gap-2" onSubmit={event => {
+            event.preventDefault();
+            if (chat?.text(draft)) setDraft("");
+          }}>
+            <textarea aria-label="消息" placeholder="输入消息" rows={2} value={draft} maxLength={4000}
+              className="min-w-0 flex-1 rounded-xl border border-zinc-300 p-3 focus:outline-2 focus:outline-teal-700"
+              onChange={event => setDraft(event.target.value)} />
+            <button type="submit" className={primary} disabled={!draft.trim()}>发送</button>
+          </form>
+          <label className={`${secondary} cursor-pointer focus-within:outline-2 focus-within:outline-teal-700`}>
+            {view.preparing ? "正在准备文件…" : "选择文件"}
+            <input aria-label="选择文件" className="sr-only" type="file"
+              disabled={view.preparing || view.outgoing?.phase === "offered" || view.outgoing?.phase === "sending"}
+              onChange={event => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                if (file) void chat?.offer(file);
+              }} />
+          </label>
+        </div>
+      ) : (
+        <div className="mt-6 text-center">
+          {scanning ? <Scanner onCode={scanCode} /> : (
+            qr && <Image unoptimized src={qr.url} width={qr.size} height={qr.size}
+              alt={phase === "answer" ? "回应二维码" : "配对二维码"}
+              className="mx-auto h-auto max-w-full [image-rendering:pixelated]" />
+          )}
+          {phase !== "idle" && !scanning && <p role="status" className="mt-3 text-sm text-zinc-600">
+            {phase === "connecting" ? "正在建立直连…" : !qr ? "正在生成二维码…" :
+              phase === "answer" ? "请让对方扫描这个回应码。" : "让对方扫描这个码，或扫描对方的二维码。"}
+          </p>}
+          <div className="mt-5 flex flex-wrap justify-center gap-2">
+            {phase === "idle" && <button className={primary} onClick={() => void start()}>开始配对</button>}
+            {phase === "offer" && !scanning && <button className={primary} disabled={!qr} onClick={() => setScanning(true)}>扫码连接</button>}
+            {scanning && <button className={secondary} onClick={() => setScanning(false)}>关闭相机</button>}
+            {qr && !scanning && <a className={secondary} href={qr.url} download="同桌传配对码.png">保存二维码</a>}
+            {phase === "offer" && <label className={`${secondary} cursor-pointer focus-within:outline-2 focus-within:outline-teal-700`}>
+              导入二维码图片
+              <input aria-label="导入二维码图片" className="sr-only" type="file" accept="image/*" disabled={!qr} onChange={async event => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                if (!file) return;
+                const current = session.current;
+                const attempt = ++scanVersion.current;
+                const code = file.size <= 10 * 1024 * 1024 ? await readQrImage(file).catch(() => null) : null;
+                if (attempt !== scanVersion.current || session.current !== current) return;
+                if (code) void scanCode(code);
+                else setNotice("图片中未找到可用的二维码。");
+              }} />
+            </label>}
+            {(phase === "answer" || phase === "connecting") && (
+              <button className={secondary} onClick={() => finish("已取消配对。")}>取消配对</button>
+            )}
+          </div>
+        </div>
+      )}
+    </section>
   );
 }

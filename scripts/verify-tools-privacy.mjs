@@ -5,6 +5,7 @@ import { extname, resolve, sep } from 'node:path';
 import { chromium } from 'playwright';
 import jsQR from 'jsqr';
 import pngjs from 'pngjs';
+import { checkLanShare } from './lan-share.e2e.mjs';
 import { toolDocuments } from './tools-export.mjs';
 
 const fixture = 'InnoSage sample 4291';
@@ -148,6 +149,9 @@ if (suppliedOrigin && suppliedOrigin !== stagingHost && !/^https:\/\/[a-z0-9-]+\
 const local = suppliedOrigin ? null : await localExport();
 const origin = suppliedOrigin ?? local.origin;
 try {
+  if (local && (process.env.CI || process.env.LAN_SHARE_E2E)) {
+    await checkLanShare(origin.replace('tools.localhost', '127.0.0.1'), process.env.LAN_SHARE_E2E === 'stun');
+  }
   const channel = process.env.TOOLS_TEST_CHROME_CHANNEL;
   const browser = await chromium.launch({
     ...(channel ? { channel } : {}),
