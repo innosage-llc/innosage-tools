@@ -21,9 +21,10 @@ function cleanName(name: string) {
 }
 
 type Message = { id: string; text: string; mine: boolean; delivered: boolean };
+export type ChatEntry = Message | { id: string; mine: boolean; file: Transfer };
 type FilePhase = "offered" | "sending" | "receiving" | "received" | "declined" | "cancelled" | "failed";
 export type Transfer = {
-  id: string; name: string; size: number; phase: FilePhase; bytes: number; url?: string;
+  id: string; name: string; size: number; phase: FilePhase; bytes: number; url?: string; preview?: string;
   rate?: number; sampledAt?: number; choosing?: boolean;
 };
 type Incoming = {
@@ -46,12 +47,25 @@ type Outgoing = {
   resume?: () => void;
 };
 export type ChatView = {
-  messages: Message[];
+  messages: ChatEntry[];
   incoming?: Transfer;
   outgoing?: Transfer;
   preparing?: boolean;
   note: string;
 };
+
+// Use only passive media formats and a fixed MIME type for blob URLs.
+const previewTypes: Record<string, string> = {
+  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg",
+  webp: "image/webp", gif: "image/gif", avif: "image/avif",
+  mp4: "video/mp4", webm: "video/webm", mov: "video/quicktime",
+  mp3: "audio/mpeg", m4a: "audio/mp4", wav: "audio/wav", ogg: "audio/ogg", aac: "audio/aac",
+};
+
+export function mediaType(name: string): string | undefined {
+  const extension = name.includes(".") ? name.split(".").at(-1)?.toLowerCase() : undefined;
+  return extension && Object.hasOwn(previewTypes, extension) ? previewTypes[extension] : undefined;
+}
 
 async function digest(file: File, signal: AbortSignal) {
   const checksum = sha256.create();
@@ -69,7 +83,6 @@ async function digest(file: File, signal: AbortSignal) {
 }
 
 function discardIncoming(file?: Incoming) {
-  if (file?.view.url) URL.revokeObjectURL(file.view.url);
   if (file?.destination) void discardDestination(file.destination);
 }
 
@@ -99,6 +112,14 @@ export class PeerChat {
   private incoming?: Incoming;
   private outgoing?: Outgoing;
   private closed = false;
+  private readonly previews = new Set<string>();
+  private readonly savedTemporary = new Set<Destination>();
+
+  private preview(file: File, type: string) {
+    const url = URL.createObjectURL(file.slice(0, file.size, type));
+    this.previews.add(url);
+    return url;
+  }
 
   constructor(
     private readonly channel: RTCDataChannel,
@@ -122,7 +143,11 @@ export class PeerChat {
     this.channel.onmessage = null;
     const interrupted = [this.view.incoming, this.view.outgoing].some(file =>
       file && ["offered", "receiving", "sending"].includes(file.phase));
-    discardIncoming(this.incoming);
+    if (this.incoming?.view.phase !== "received") discardIncoming(this.incoming);
+    for (const url of this.previews) URL.revokeObjectURL(url);
+    this.previews.clear();
+    for (const destination of this.savedTemporary) void discardDestination(destination);
+    this.savedTemporary.clear();
     this.incoming = undefined;
     this.stopOutgoing();
     this.view = { messages: [], note: "" };
@@ -131,6 +156,15 @@ export class PeerChat {
 
   private update(patch: Partial<ChatView>) {
     if (this.closed) return;
+    const file = patch.incoming ?? patch.outgoing;
+    if (file) {
+      const mine = !!patch.outgoing;
+      const entry = { id: file.id, mine, file };
+      const messages = this.view.messages;
+      patch.messages = messages.some(item => "file" in item && item.id === file.id && item.mine === mine)
+        ? messages.map(item => "file" in item && item.id === file.id && item.mine === mine ? entry : item)
+        : [...messages, entry];
+    }
     this.view = { ...this.view, ...patch };
     this.publish(this.view);
   }
@@ -222,10 +256,12 @@ export class PeerChat {
   }
 
   private outPhase(phase: FilePhase) {
-    if (phase !== "sending") this.stopOutgoing();
     const transfer = this.view.outgoing;
+    const type = phase === "received" && transfer ? mediaType(transfer.name) : undefined;
+    const preview = type && this.outgoing ? this.preview(this.outgoing.file, type) : undefined;
+    if (phase !== "sending") this.stopOutgoing();
     if (transfer) this.update({
-      outgoing: { ...transfer, phase,
+      outgoing: { ...transfer, phase, preview,
         bytes: phase === "received" ? transfer.size : transfer.bytes,
         sampledAt: phase === "sending" ? performance.now() : transfer.sampledAt },
     });
@@ -242,19 +278,19 @@ export class PeerChat {
     if (this.closed || typeof messageId !== "string" || !id.test(messageId)) return;
     const transfer = this.view.outgoing;
     if (data.type === "text" && typeof data.text === "string" && data.text.length <= 4000) {
-      if (!this.view.messages.some(message => message.id === messageId)) {
+      if (!this.view.messages.some(message => !("file" in message) && message.id === messageId && !message.mine)) {
         this.update({ messages: [...this.view.messages, { id: messageId, text: data.text, mine: false, delivered: true }] });
       }
       this.send({ type: "receipt", id: messageId });
     } else if (data.type === "receipt") {
-      this.update({ messages: this.view.messages.map(message => message.id === messageId && message.mine ? { ...message, delivered: true } : message) });
+      this.update({ messages: this.view.messages.map(message => !("file" in message) && message.id === messageId && message.mine ? { ...message, delivered: true } : message) });
     } else if (data.type === "offer" && typeof data.name === "string" && typeof data.size === "number" &&
       Number.isSafeInteger(data.size) && data.size >= 0 && data.size <= fileLimit && typeof data.digest === "string" && hash.test(data.digest)) {
       if (this.incoming && ["offered", "receiving"].includes(this.incoming.view.phase)) {
         this.send({ type: "file-answer", id: messageId, accepted: false });
         return;
       }
-      discardIncoming(this.incoming);
+      if (this.incoming?.view.phase !== "received") discardIncoming(this.incoming);
       this.incoming = { digest: data.digest, checksum: sha256.create(), queue: Promise.resolve(),
         block: new Uint8Array(writeSize), used: 0, arrived: 0, sampledBytes: 0,
         view: { id: messageId, name: cleanName(data.name), size: data.size, bytes: 0, phase: "offered" } };
@@ -341,9 +377,21 @@ export class PeerChat {
         return;
       }
       await destination.writer.close();
-      const saved = await destination.temporary?.handle.getFile();
+      const type = mediaType(file.view.name);
+      const saved = destination.temporary
+        ? await destination.handle.getFile()
+        : type ? await destination.handle.getFile().catch(() => undefined) : undefined;
       if (this.incoming !== file || file.view.phase !== "receiving") return;
-      file.view = { ...file.view, url: saved ? URL.createObjectURL(saved) : undefined };
+      const preview = saved && type ? this.preview(saved, type) : undefined;
+      let url = destination.temporary && saved ? preview : undefined;
+      if (destination.temporary && saved) {
+        if (!url) {
+          url = URL.createObjectURL(saved);
+          this.previews.add(url);
+        }
+        this.savedTemporary.add(destination);
+      }
+      file.view = { ...file.view, url, preview };
       this.inPhase("received");
       this.send({ type: "file-receipt", id: file.view.id, ok: true });
     } catch {

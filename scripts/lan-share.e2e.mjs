@@ -141,10 +141,33 @@ export async function checkLanShare(origin, publicIce = false) {
     for (const [from, to] of [[a, b], [b, a]]) {
       await select(from, 'verified.bin');
       await button(to, '接收文件').click();
-      const link = to.getByRole('link', { name: '保存文件' });
+      const link = to.getByRole('link', { name: '保存文件' }).last();
       const [download] = await Promise.all([to.waitForEvent('download'), link.click()]);
       assert.deepEqual(await readFile(await download.path()), bytes);
     }
+
+    const fixture = new PNG({ width: 8, height: 8 });
+    fixture.data.fill(255);
+    const media = PNG.sync.write(fixture);
+    const picture = b.getByRole('img', { name: 'sample.png' });
+    await a.getByLabel('选择文件').and(a.locator('input:enabled')).setInputFiles({
+      name: 'sample.png', mimeType: 'image/png', buffer: media,
+    });
+    await button(b, '接收文件').waitFor();
+    assert.equal(await picture.count(), 0, 'No preview before consent');
+    await a.getByLabel('消息', { exact: true }).fill('附件之后的文字');
+    await button(a, '发送').click();
+    await b.getByText('附件之后的文字', { exact: true }).waitFor();
+    await button(b, '接收文件').click();
+    await picture.waitFor();
+    await b.waitForFunction(() => {
+      const image = document.querySelector('img[alt="sample.png"]');
+      return image?.naturalWidth === 8;
+    });
+    const timeline = await b.getByRole('list', { name: '聊天记录' }).innerText();
+    assert.ok(timeline.indexOf('verified.bin') < timeline.indexOf('sample.png'));
+    assert.ok(timeline.indexOf('sample.png') < timeline.indexOf('附件之后的文字'));
+    console.log('PASS verified media preview, retained attachments and chronological chat');
 
     await a.evaluate(() => {
       window.__diskProof = { bytes: 0, firstWrite: 0, openedAt: 0, closed: false };
@@ -183,7 +206,7 @@ export async function checkLanShare(origin, publicIce = false) {
     }, largeBytes);
     await button(a, '选择位置并接收').click();
     await a.waitForFunction(() => typeof window.__chooseDestination === 'function');
-    await b.getByText(/等待接收确认/).waitFor();
+    await b.getByText(/等待接收确认/).last().waitFor();
     assert.equal(await a.evaluate(() => window.__diskProof.bytes), 0, 'no bytes before selecting a location');
     await a.evaluate(() => window.__chooseDestination());
     await a.getByText(/MiB\/s|KiB\/s|B\/s/).first().waitFor();

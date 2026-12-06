@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Image from "next/image";
-import { PeerChat, type ChatView, type Transfer } from "./chat";
+import { Plus } from "lucide-react";
+import { PeerChat, mediaType, type ChatView, type Transfer } from "./chat";
 import { applyAnswer, iceServers, invitationLifetime, invitationQr, localSdp, readInvitation, selectedRoute } from "./pairing";
 import { canChooseDestination } from "./destination";
 import { readQrImage, Scanner } from "./scanner";
@@ -19,9 +20,9 @@ type Session = {
   chat?: PeerChat;
 };
 const emptyChat: ChatView = { messages: [], note: "" };
-const base = "inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 disabled:opacity-50";
-const primary = `${base} bg-[#12655e] text-white hover:bg-[#0d554d]`;
-const secondary = `${base} bg-[#edf4f0] text-[#15463e] hover:bg-[#e2eeea]`;
+const base = "inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-700 disabled:opacity-50";
+const primary = `${base} bg-orange-700 text-white hover:bg-orange-800`;
+const secondary = `${base} border border-zinc-300 bg-white text-zinc-900 hover:bg-zinc-50`;
 const filePhases = {
   offered: "等待接收确认", sending: "正在发送", receiving: "正在接收", received: "文件已接收",
   declined: "已拒收", cancelled: "已取消", failed: "传输失败，未确认送达",
@@ -53,22 +54,43 @@ function TransferProgress({ file }: { file: Transfer }) {
       <p className="mt-1 text-sm tabular-nums text-zinc-600">
         {totals} · {amount(rate, speed.scale)} {speed.unit}/s
       </p>
-      <progress className="mt-2 w-full accent-teal-700" aria-label="文件传输进度" aria-valuetext={totals}
+      <progress className="mt-2 w-full accent-orange-500" aria-label="文件传输进度" aria-valuetext={totals}
         max={file.size || 1} value={file.bytes} />
     </>
   );
 }
 
+function MediaPreview({ src, type, name }: { src: string; type: string; name: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return null;
+  const fail = () => setFailed(true);
+  if (type.startsWith("image/")) {
+    return <Image src={src} alt={name} unoptimized width={320} height={180} onError={fail}
+      className="mb-2 h-auto max-h-56 w-full rounded-lg object-contain" />;
+  }
+  return type.startsWith("video/")
+    ? <video src={src} controls playsInline preload="metadata" onError={fail} aria-label={name}
+        className="mb-2 max-h-56 w-full rounded-lg bg-zinc-900" />
+    : <audio src={src} controls preload="metadata" onError={fail} aria-label={name}
+        className="mb-2 max-w-full" />;
+}
+
 function FileTransfer({ file, mine, chat }: { file: Transfer; mine?: boolean; chat?: PeerChat }) {
+  const type = mediaType(file.name);
+  const kind = type?.startsWith("image/") ? "图片" : type?.startsWith("video/") ? "视频" : type ? "音频" : "文件";
   const active = file.phase === "sending" || file.phase === "receiving";
   const size = byteUnits(file.size);
   const canPick = canChooseDestination();
-  const phase = file.phase === "received" && !mine && !file.url ? "文件已接收并保存" : filePhases[file.phase];
+  const phase = file.phase === "received"
+    ? mine ? "已送达" : file.url ? "文件已接收" : "文件已接收并保存"
+    : filePhases[file.phase];
   return (
-    <section className="border-t border-zinc-200 py-3" aria-label={mine ? "发送文件" : "收到文件"}>
+    <section className={`min-w-0 max-w-full rounded-2xl px-3.5 py-3 ${mine ? "bg-orange-50" : "bg-zinc-100"}`}
+      aria-label={mine ? "发送文件" : "收到文件"}>
+      {file.preview && type && <MediaPreview src={file.preview} name={file.name} type={type} />}
       <p className="break-all font-medium">{file.name}</p>
       <p className="mt-1 text-sm text-zinc-600" role="status">
-        {!active && `${amount(file.size, size.scale)} ${size.unit} · `}
+        {!active && `${kind} · ${amount(file.size, size.scale)} ${size.unit} · `}
         {phase}
       </p>
       {active && <TransferProgress file={file} />}
@@ -234,57 +256,82 @@ export default function LanShare() {
   }, [finish, start]);
 
   const chat = session.current?.chat;
+  const timeline = useRef<HTMLUListElement>(null);
+  const followLatest = useRef(true);
+  const entryCount = view.messages.length;
+  useEffect(() => {
+    if (phase !== "chat") followLatest.current = true;
+    const list = timeline.current;
+    if (list && followLatest.current) list.scrollTop = list.scrollHeight;
+  }, [phase, entryCount]);
   return (
-    <section className="mx-auto w-full max-w-xl px-5 py-10 text-zinc-900 sm:py-16">
-      <header className="flex items-center justify-between gap-3">
+    <section className={`mx-auto w-full text-zinc-900 ${phase === "chat" ? "flex h-[calc(100dvh-8rem)] min-h-80 max-w-2xl flex-col" : "max-w-xl py-4 sm:py-12"}`}>
+      <header className={`flex items-center justify-between gap-3 ${phase === "chat" ? "" : "justify-center"}`}>
         <h1 className="text-3xl font-semibold tracking-tight">同桌传</h1>
         {phase === "chat" && <button className={secondary} onClick={() => finish("已断开连接。", true)}>断开连接</button>}
       </header>
       {notice && <p className="mt-4 text-sm text-zinc-700" role="status">{notice}</p>}
       {phase === "chat" ? (
-        <div className="mt-4 space-y-4">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-            <p role="status" className="font-medium text-teal-800">已连接</p>
-            {route && <span className="text-zinc-600">{route}</span>}
-            <span className="text-zinc-600">{awake ? "屏幕常亮" : "请保持网页在前台"}</span>
+        <>
+          <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-zinc-200 pb-3 text-sm text-zinc-600">
+            <p role="status">已连接</p>
+            {route && <span>· {route}</span>}
+            <span>· {awake ? "屏幕常亮" : "请保持网页在前台"}</span>
           </div>
-          <ul aria-label="聊天记录" className="max-h-[45vh] space-y-2 overflow-auto">
-            {view.messages.map(message => (
-              <li key={message.id} className={message.mine ? "text-right" : "text-left"}>
-                <p className="inline-block max-w-[90%] whitespace-pre-wrap break-words rounded-xl bg-[#edf4f0] px-3 py-2 text-left">{message.text}</p>
-                {message.mine && message.delivered && <p className="mt-1 text-xs text-zinc-500">已送达</p>}
+          <ul ref={timeline} aria-label="聊天记录" className="min-h-0 flex-1 space-y-3 overflow-y-auto py-4"
+            onScroll={event => {
+              const list = event.currentTarget;
+              followLatest.current = list.scrollHeight - list.clientHeight - list.scrollTop < 56;
+            }}>
+            {view.messages.map(entry => (
+              <li key={`${entry.mine}-${"file" in entry ? "file" : "text"}-${entry.id}`}
+                className={`flex ${entry.mine ? "justify-end" : "justify-start"}`}>
+                {"file" in entry ? (
+                  <div className="max-w-[90%]"><FileTransfer file={entry.file} mine={entry.mine} chat={chat} /></div>
+                ) : (
+                  <div className="max-w-[90%]">
+                    <p className={`whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2.5 text-sm ${entry.mine ? "bg-orange-50" : "bg-zinc-100"}`}>{entry.text}</p>
+                    {entry.mine && entry.delivered && <p className="mt-1 text-right text-xs text-zinc-600">已送达</p>}
+                  </div>
+                )}
               </li>
             ))}
           </ul>
-          {view.incoming && <FileTransfer file={view.incoming} chat={chat} />}
-          {view.outgoing && <FileTransfer file={view.outgoing} mine chat={chat} />}
-          {view.note && <p role="status" className="text-sm">{view.note}</p>}
-          <form className="flex items-end gap-2" onSubmit={event => {
+          {view.note && <p role="status" className="py-1 text-sm text-zinc-700">{view.note}</p>}
+          <form className="flex shrink-0 items-end gap-2 border-t border-zinc-200 bg-white pt-3" onSubmit={event => {
             event.preventDefault();
-            if (chat?.text(draft)) setDraft("");
+            if (chat?.text(draft)) {
+              followLatest.current = true;
+              setDraft("");
+            }
           }}>
-            <textarea aria-label="消息" placeholder="输入消息" rows={2} value={draft} maxLength={4000}
-              className="min-w-0 flex-1 rounded-xl border border-zinc-300 p-3 focus:outline-2 focus:outline-teal-700"
+            <label className={`${secondary} relative size-11 cursor-pointer px-0 focus-within:outline-2 focus-within:outline-orange-700 has-disabled:opacity-50`}
+              title="添加媒体或文件">
+              <Plus aria-hidden="true" size={18} />
+              <input aria-label="选择文件" className="absolute inset-0 size-full cursor-pointer opacity-0" type="file"
+                disabled={view.preparing || view.outgoing?.phase === "offered" || view.outgoing?.phase === "sending"}
+                onChange={event => {
+                  const file = event.target.files?.[0];
+                  event.target.value = "";
+                  if (file && chat) {
+                    followLatest.current = true;
+                    void chat.offer(file);
+                  }
+                }} />
+            </label>
+            <textarea aria-label="消息" placeholder="输入消息" rows={1} value={draft} maxLength={4000}
+              className="min-h-11 min-w-0 flex-1 resize-none rounded-xl border border-zinc-300 px-3 py-2.5 text-base focus:border-orange-500 focus:ring-4 focus:ring-orange-100 focus:outline-none"
               onChange={event => setDraft(event.target.value)} />
             <button type="submit" className={primary} disabled={!draft.trim()}>发送</button>
           </form>
-          <label className={`${secondary} cursor-pointer focus-within:outline-2 focus-within:outline-teal-700`}>
-            {view.preparing ? "正在准备文件…" : "选择文件"}
-            <input aria-label="选择文件" className="sr-only" type="file"
-              disabled={view.preparing || view.outgoing?.phase === "offered" || view.outgoing?.phase === "sending"}
-              onChange={event => {
-                const file = event.target.files?.[0];
-                event.target.value = "";
-                if (file) void chat?.offer(file);
-              }} />
-          </label>
-        </div>
+        </>
       ) : (
-        <div className="mt-6 text-center">
+        <div className="mt-4 text-center">
+          <p className="mb-6 text-sm text-zinc-600">两次扫码，开始直聊。</p>
           {scanning ? <Scanner onCode={scanCode} /> : (
-            qr && <Image unoptimized src={qr.url} width={qr.size} height={qr.size}
+            qr && <div className="mx-auto w-fit max-w-full rounded-3xl border border-zinc-200 bg-zinc-50 p-4"><Image unoptimized src={qr.url} width={qr.size} height={qr.size}
               alt={phase === "answer" ? "回应二维码" : "配对二维码"}
-              className="mx-auto h-auto max-w-full [image-rendering:pixelated]" />
+              className="mx-auto h-auto max-w-full [image-rendering:pixelated]" /></div>
           )}
           {phase !== "idle" && !scanning && <p role="status" className="mt-3 text-sm text-zinc-600">
             {phase === "connecting" ? "正在建立直连…" : !qr ? "正在生成二维码…" :
@@ -295,7 +342,7 @@ export default function LanShare() {
             {phase === "offer" && !scanning && <button className={primary} disabled={!qr} onClick={() => setScanning(true)}>扫码连接</button>}
             {scanning && <button className={secondary} onClick={() => setScanning(false)}>关闭相机</button>}
             {qr && !scanning && <a className={secondary} href={qr.url} download="同桌传配对码.png">保存二维码</a>}
-            {phase === "offer" && <label className={`${secondary} cursor-pointer focus-within:outline-2 focus-within:outline-teal-700`}>
+            {phase === "offer" && <label className={`${secondary} cursor-pointer focus-within:outline-2 focus-within:outline-orange-700`}>
               导入二维码图片
               <input aria-label="导入二维码图片" className="sr-only" type="file" accept="image/*" disabled={!qr} onChange={async event => {
                 const file = event.target.files?.[0];

@@ -1,6 +1,7 @@
 export type Destination = {
+  handle: FileSystemFileHandle;
   writer: FileSystemWritableFileStream;
-  temporary?: { directory: FileSystemDirectoryHandle; handle: FileSystemFileHandle };
+  temporary?: FileSystemDirectoryHandle;
 };
 
 export function canChooseDestination() {
@@ -10,12 +11,12 @@ export function canChooseDestination() {
 export async function openDestination(name: string): Promise<Destination> {
   if (canChooseDestination()) {
     const handle = await window.showSaveFilePicker({ suggestedName: name });
-    return { writer: await handle.createWritable() };
+    return { handle, writer: await handle.createWritable() };
   }
   const directory = await navigator.storage.getDirectory();
   const handle = await directory.getFileHandle(`tablesend-${crypto.randomUUID()}.part`, { create: true });
   try {
-    return { writer: await handle.createWritable(), temporary: { directory, handle } };
+    return { handle, writer: await handle.createWritable(), temporary: directory };
   } catch (error) {
     await directory.removeEntry(handle.name).catch(() => {});
     throw error;
@@ -25,5 +26,5 @@ export async function openDestination(name: string): Promise<Destination> {
 export async function discardDestination(destination: Destination) {
   await destination.writer.abort().catch(() => {});
   const { temporary } = destination;
-  if (temporary) await temporary.directory.removeEntry(temporary.handle.name).catch(() => {});
+  if (temporary) await temporary.removeEntry(destination.handle.name).catch(() => {});
 }
