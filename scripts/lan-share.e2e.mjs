@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { chromium, webkit } from 'playwright';
 
-const url = process.argv[2] ?? 'http://127.0.0.1:3187/tools/lan-share';
+const url = process.argv.slice(2).find(arg => arg.startsWith('http')) ?? 'http://127.0.0.1:3187/tools/lan-share';
 const safari = process.argv.includes('--webkit');
 const fixtureLocal = new URL(url).hostname === '127.0.0.1';
 const aBrowser = await chromium.launch({ args: fixtureLocal ? [
@@ -10,14 +10,50 @@ const aBrowser = await chromium.launch({ args: fixtureLocal ? [
   '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream',
 ] : [] });
 const bBrowser = safari ? await webkit.launch() : aBrowser;
+const lateOneWay = process.argv.includes('--late-one-way');
+
+async function simulateCandidateVisibility(page, delay) {
+  await page.addInitScript(candidateDelay => {
+    const prototype = RTCPeerConnection.prototype;
+    const original = Object.getOwnPropertyDescriptor(prototype, 'onicecandidate');
+    if (candidateDelay < 0) {
+      const description = Object.getOwnPropertyDescriptor(prototype, 'localDescription');
+      Object.defineProperty(prototype, 'localDescription', {
+        ...description,
+        get() {
+          const current = description.get.call(this);
+          if (!current) return current;
+          return new RTCSessionDescription({
+            type: current.type,
+            sdp: current.sdp.split(/\r?\n/).filter(line => !line.startsWith('a=candidate:')).join('\r\n'),
+          });
+        },
+      });
+    }
+    Object.defineProperty(prototype, 'onicecandidate', {
+      ...original,
+      set(handler) {
+        original.set.call(this, event => {
+          if (!event.candidate?.candidate) return;
+          if (candidateDelay >= 0) setTimeout(() => handler.call(this, event), candidateDelay);
+        });
+      },
+    });
+  }, delay);
+}
+
 const wire = [];
 try {
   const a = await (await aBrowser.newContext()).newPage();
   const b = await (await bBrowser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })).newPage();
+  if (lateOneWay) {
+    await simulateCandidateVisibility(a, 3800);
+    await simulateCandidateVisibility(b, -1);
+  }
   for (const page of [a, b]) {
     page.setDefaultTimeout(20_000);
     page.on('websocket', socket => {
-      if (!socket.url().endsWith('/nearby/v4')) return;
+      if (!socket.url().endsWith('/nearby/v5')) return;
       socket.on('framesent', event => wire.push(String(event.payload)));
       socket.on('framereceived', event => wire.push(String(event.payload)));
     });
@@ -93,7 +129,7 @@ try {
   for (const marker of [text, 'native-test.bin', 'synthetic-A-recorder', 'v=0']) {
     assert.ok(wire.every(frame => !frame.includes(marker)), 'Signal must contain no clear room secret, SDP or user content');
   }
-  console.log(`PASS ${safari ? 'Chromium ↔ WebKit' : 'Chromium ↔ Chromium'}: same-URL automatic discovery, pairing selection and chat isolation, text round trip, file refusal/download/cancel, signaling privacy`);
+  console.log(`PASS ${lateOneWay ? "late, one-sided ICE · " : ""}${safari ? 'Chromium ↔ WebKit' : 'Chromium ↔ Chromium'}: same-URL automatic discovery, pairing selection and chat isolation, text round trip, file refusal/download/cancel, signaling privacy`);
 } finally {
   if (safari) await bBrowser.close();
   await aBrowser.close();

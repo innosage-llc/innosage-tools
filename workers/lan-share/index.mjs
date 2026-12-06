@@ -20,8 +20,8 @@ export class Room extends DurableObject {
 
   fetch(request) {
     const path = new URL(request.url).pathname;
-    const nearby = path === '/nearby/v3' || path === '/nearby/v4';
-    const group = path === '/nearby/v4' ? request.headers.get('X-Discovery-Group') : null;
+    const nearby = path === '/nearby/v3' || path === '/nearby/v4' || path === '/nearby/v5';
+    const group = path !== '/nearby/v3' ? request.headers.get('X-Discovery-Group') : null;
     const peers = this.openSockets();
     if (peers.length >= (nearby ? maxNearby : 2)) return new Response('Discovery is full', { status: 409 });
     const [client, server] = Object.values(new WebSocketPair());
@@ -80,7 +80,7 @@ const worker = {
     const path = new URL(request.url).pathname;
     if (path === '/health') return new Response('ok', { headers: { 'X-Robots-Tag': 'noindex' } });
     const room = legacyPath.exec(path)?.[1];
-    const nearby = path === '/nearby/v3' || path === '/nearby/v4';
+    const nearby = path === '/nearby/v3' || path === '/nearby/v4' || path === '/nearby/v5';
     if ((!room && !nearby) || request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
       return new Response('Not found', { status: 404 });
     }
@@ -105,7 +105,7 @@ const worker = {
     } else {
       headers.set('X-Discovery-Group', crypto.randomUUID());
     }
-    return env.ROOMS.getByName('nearby-v4-staging').fetch(new Request(request, { headers }));
+    return env.ROOMS.getByName(path === '/nearby/v5' ? 'nearby-v5-staging' : 'nearby-v4-staging').fetch(new Request(request, { headers }));
   },
 };
 

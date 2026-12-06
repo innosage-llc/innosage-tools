@@ -2,7 +2,7 @@ import { decode, encode, LanPeer, stageSignal, type Signal, type View } from "./
 
 type Member = { id: string; key: string; sameEgress?: boolean };
 export type NearbyDevice = { id: string; view: View };
-type RosterUpdate = { devices: NearbyDevice[]; status: string };
+type RosterUpdate = { devices: NearbyDevice[]; status: string; diagnostic: string };
 type PeerState = { peer: LanPeer; key: Promise<CryptoKey>; queue: Promise<void> };
 type DiscoveryMessage = (Member & { kind: "join" }) | { kind: "ready"; id: string; peers: Member[] } |
   { kind: "signal"; id: string; data: string } | { kind: "leave"; id: string };
@@ -21,7 +21,7 @@ async function sharedKey(privateKey: CryptoKey, publicKey: string, pair: string)
   const shared = await crypto.subtle.deriveBits({ name: "ECDH", public: remote }, privateKey, 256);
   const input = await crypto.subtle.importKey("raw", shared, "HKDF", false, ["deriveKey"]);
   const encoder = new TextEncoder();
-  return crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: encoder.encode("tablesend-r4"), info: encoder.encode(pair) },
+  return crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: encoder.encode("tablesend-r5"), info: encoder.encode(pair) },
     input, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
 }
 
@@ -47,7 +47,7 @@ export class LanDiscovery {
       history.replaceState(null, "", url);
     }
     const endpoint = process.env.NEXT_PUBLIC_LAN_SHARE_SIGNAL ?? stageSignal;
-    const socket = new WebSocket(`${endpoint}/nearby/v4`);
+    const socket = new WebSocket(`${endpoint}/nearby/v5`);
     this.socket = socket;
     this.emit();
     socket.onopen = () => socket.send(JSON.stringify({ kind: "register", key: btoa(String.fromCharCode(...bytes)) }));
@@ -91,7 +91,13 @@ export class LanDiscovery {
   private emit() {
     if (this.closed) return;
     const devices = Array.from(this.views, ([id, view]) => ({ id, view })).filter(item => item.view.peer);
-    this.publish({ devices, status: devices.length && !this.channelFailed ? available : this.status });
+    const status = devices.length && !this.channelFailed ? available : this.status;
+    // This report stays in the page. It contains counts and states only.
+    const diagnostic = status === notReachable ? JSON.stringify({
+      version: 5,
+      peers: Array.from(this.peers.values(), member => member.peer.diagnostic()),
+    }) : "";
+    this.publish({ devices, status, diagnostic });
   }
 
   private scheduleHint() {
@@ -99,7 +105,7 @@ export class LanDiscovery {
     this.hint = setTimeout(() => {
       this.status = this.peers.size ? notReachable : noPeers;
       this.emit();
-    }, 16_000);
+    }, 24_000);
   }
 
   private add(member: Member, privateKey: CryptoKey, initiator: boolean) {

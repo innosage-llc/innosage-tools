@@ -49,6 +49,7 @@ export default function LanShare() {
   const [name, setName] = useState("");
   const [discovering, setDiscovering] = useState(false);
   const [status, setStatus] = useState("");
+  const [diagnostic, setDiagnostic] = useState("");
   const [devices, setDevices] = useState<NearbyDevice[]>([]);
   const [selected, setSelected] = useState("");
   const [draft, setDraft] = useState("");
@@ -83,6 +84,7 @@ export default function LanShare() {
     discovery.current?.close();
     discovery.current = null;
     setDiscovering(false);
+    setDiagnostic("");
     setDevices([]);
     setSelected("");
     setDraft("");
@@ -96,6 +98,7 @@ export default function LanShare() {
     const next = new LanDiscovery(name.trim() || deviceName(), update => {
       setDevices(update.devices);
       setStatus(update.status);
+      setDiagnostic(update.diagnostic);
     });
     discovery.current = next;
     try { await next.start(); }
@@ -144,6 +147,7 @@ export default function LanShare() {
                 {device.view.chat === "invited" && <span className="text-sm text-[#49605a]">配对请求</span>}
               </li>)}
             </ul>
+            {diagnostic && <button type="button" className={secondary} onClick={() => void copy(diagnostic, "诊断已复制。")}>复制连接诊断</button>}
             {!view || view.chat === "idle" ? <button type="button" className={button} onClick={() => void start()}>重新发现</button> : null}
             <button type="button" className={button} onClick={stop}>退出发现</button>
           </div>}

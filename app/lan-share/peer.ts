@@ -12,7 +12,10 @@ export type View = {
   peer: string; discovery: string; chat: "idle" | "invited" | "waiting" | "open";
   messages: Message[]; incoming?: Transfer; outgoing?: Transfer; note: string;
 };
-export type Signal = { type: "offer" | "answer"; sdp: string };
+type DescriptionSignal = { type: "offer" | "answer"; sdp: string };
+export type Signal = DescriptionSignal | { type: "candidate"; ice: RTCIceCandidateInit };
+const directTimeout = 22_000;
+
 
 export const blank: View = { peer: "", discovery: "正在发现同一局域网里的设备…", chat: "idle", messages: [], note: "" };
 const id = /^[a-f0-9-]{36}$/;
@@ -35,21 +38,21 @@ export function isLanCandidate(line: string) {
   return /^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|169\.254\.)/.test(address);
 }
 
-export function localSdp(sdp: string, mdnsOnly: boolean) {
-  const lines = sdp.split(/\r?\n/).flatMap(line => {
-    if (line.startsWith("a=remote-candidates:")) return [];
-    if (!mdnsOnly && !line.startsWith("a=candidate:")) return [line];
+export function signalCandidate(ice: RTCIceCandidateInit, mdnsOnly: boolean): RTCIceCandidateInit | null {
+  if (typeof ice.candidate !== "string" || ice.candidate.length > 1024 || !isLanCandidate(`a=${ice.candidate}`)) return null;
+  if (!mdnsOnly) return ice;
+  const fields = ice.candidate.trim().split(/\s+/);
+  if (fields[2]?.toLowerCase() !== "udp" || !/^[a-z0-9-]+\.local$/i.test(fields[4])) return null;
+  return { ...ice, candidate: fields.slice(0, 8).join(" ") };
+}
+
+export function initialSdp(sdp: string) {
+  return sdp.split(/\r?\n/).flatMap(line => {
+    if (/^a=(?:candidate:|remote-candidates:|end-of-candidates$)/.test(line)) return [];
     if (line.startsWith("o=")) return [line.replace(/ IN IP[46] \S+$/, " IN IP4 0.0.0.0")];
     if (line.startsWith("c=")) return ["c=IN IP4 0.0.0.0"];
-    if (!line.startsWith("a=candidate:")) return [line];
-    if (!isLanCandidate(line)) return [];
-    if (!mdnsOnly) return [line];
-    const fields = line.trim().split(/\s+/);
-    // Across egresses, publish only the browser-generated local name, never a private IP.
-    return fields[2]?.toLowerCase() === "udp" && /^[a-z0-9-]+\.local$/i.test(fields[4]) ? [fields.slice(0, 8).join(" ")] : [];
-  });
-  if (!lines.some(isLanCandidate)) throw new Error("浏览器没有提供可用的局域网连接。");
-  return lines.join("\r\n");
+    return [line];
+  }).join("\r\n");
 }
 
 export async function encode(signal: Signal, key: CryptoKey) {
@@ -62,22 +65,9 @@ export async function decode(data: string, key: CryptoKey): Promise<Signal> {
   const bytes = Uint8Array.from(atob(data), char => char.charCodeAt(0));
   const clear = await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes.slice(0, 12) }, key, bytes.slice(12));
   const signal = JSON.parse(new TextDecoder().decode(clear)) as Signal;
-  if (typeof signal.sdp !== "string" || (signal.type !== "offer" && signal.type !== "answer")) throw new Error("连接信令无效。");
-  return signal;
-}
-
-function gatheringComplete(pc: RTCPeerConnection) {
-  if (pc.iceGatheringState === "complete") return Promise.resolve();
-  return new Promise<void>(resolve => {
-    const done = () => {
-      clearTimeout(timer);
-      pc.removeEventListener("icegatheringstatechange", changed);
-      resolve();
-    };
-    const changed = () => { if (pc.iceGatheringState === "complete") done(); };
-    const timer = setTimeout(done, 3000);
-    pc.addEventListener("icegatheringstatechange", changed);
-  });
+  if (signal?.type === "candidate" && typeof signal.ice?.candidate === "string") return signal;
+  if ((signal?.type === "offer" || signal?.type === "answer") && typeof signal.sdp === "string") return signal;
+  throw new Error("连接信令无效。");
 }
 
 export class LanPeer {
@@ -88,6 +78,9 @@ export class LanPeer {
   private outgoing?: { file: File; digest: string };
   private disposed = false;
   private timer?: ReturnType<typeof setTimeout>;
+  private pendingRemote: RTCIceCandidateInit[] = [];
+  private diagnostics = { gathered: 0, sent: 0, received: 0, accepted: 0, phase: "pending" };
+
 
   constructor(private readonly name: string, private readonly publish: (view: View) => void, private readonly mdnsOnly: boolean) {}
 
@@ -100,20 +93,46 @@ export class LanPeer {
     if (this.disposed) return;
     if (!signal) {
       const pc = this.openPeer();
-      this.attach(pc.createDataChannel("tablesend-r4"));
-      await pc.setLocalDescription(await pc.createOffer());
+      this.attach(pc.createDataChannel("tablesend-r5"));
       await this.describe(pc, "offer", emit);
     } else if (signal.type === "offer" && !this.pc) {
       const pc = this.openPeer();
-      await pc.setRemoteDescription({ ...signal, sdp: localSdp(signal.sdp, this.mdnsOnly) });
-      await pc.setLocalDescription(await pc.createAnswer());
+      await pc.setRemoteDescription({ ...signal, sdp: initialSdp(signal.sdp) });
+      await this.flushRemote(pc);
       await this.describe(pc, "answer", emit);
     } else if (signal.type === "answer" && this.pc?.signalingState === "have-local-offer") {
-      await this.pc.setRemoteDescription({ ...signal, sdp: localSdp(signal.sdp, this.mdnsOnly) });
+      await this.pc.setRemoteDescription({ ...signal, sdp: initialSdp(signal.sdp) });
+      await this.flushRemote(this.pc);
+    } else if (signal.type === "candidate") {
+      this.diagnostics.received++;
+      const ice = signalCandidate(signal.ice, this.mdnsOnly);
+      if (!ice) return;
+      if (this.pc?.remoteDescription) await this.acceptCandidate(this.pc, ice);
+      else if (this.pendingRemote.length < 32) this.pendingRemote.push(ice);
     }
   }
 
+  diagnostic() {
+    return { policy: this.mdnsOnly ? "mdns" : "lan-host", ...this.diagnostics };
+  }
+
+  private async acceptCandidate(pc: RTCPeerConnection, ice: RTCIceCandidateInit) {
+    try {
+      await pc.addIceCandidate(ice);
+      if (pc === this.pc) this.diagnostics.accepted++;
+    } catch {
+      // A candidate can become stale as the peer closes. Continue checking other routes.
+    }
+  }
+
+  private async flushRemote(pc: RTCPeerConnection) {
+    const pending = this.pendingRemote;
+    this.pendingRemote = [];
+    for (const ice of pending) await this.acceptCandidate(pc, ice);
+  }
+
   fail(error: unknown) {
+    this.diagnostics.phase = "signaling-error";
     this.disconnectPeer();
     this.update({ discovery: error instanceof Error ? error.message : "局域网连接失败。" });
   }
@@ -124,21 +143,49 @@ export class LanPeer {
     const pc = new RTCPeerConnection({ iceServers: [] });
     this.pc = pc;
     pc.ondatachannel = event => this.attach(event.channel);
+    this.diagnostics.phase = "negotiating";
     pc.onconnectionstatechange = () => {
+      if (pc !== this.pc) return;
+      this.diagnostics.phase = pc.connectionState;
       if (pc.connectionState === "failed") this.directFailed();
     };
-    this.timer = setTimeout(() => this.directFailed(), 15_000);
+    this.timer = setTimeout(() => this.directFailed(), directTimeout);
     return pc;
   }
 
   private directFailed() {
+    this.diagnostics.phase = this.pc?.connectionState === "failed" ? "failed" : "timeout";
     this.disconnectPeer();
     this.update({ discovery: "无法直连。请确认两台设备在同一 Wi-Fi，且 Wi-Fi 允许设备互访，再重新发现。" });
   }
 
-  private async describe(pc: RTCPeerConnection, type: Signal["type"], emit: (signal: Signal) => Promise<void>) {
-    await gatheringComplete(pc);
-    if (pc === this.pc && pc.localDescription) await emit({ type, sdp: localSdp(pc.localDescription.sdp, this.mdnsOnly) });
+  private async describe(pc: RTCPeerConnection, type: DescriptionSignal["type"], emit: (signal: Signal) => Promise<void>) {
+    let buffer: Signal[] | undefined = [];
+    let queue = Promise.resolve();
+    const enqueue = (signal: Signal) => {
+      queue = queue.then(async () => {
+        if (pc !== this.pc) return;
+        await emit(signal);
+        this.diagnostics.sent++;
+      }).catch(error => { if (pc === this.pc) this.fail(error); });
+    };
+    pc.onicecandidate = event => {
+      if (pc !== this.pc || !event.candidate?.candidate) return;
+      this.diagnostics.gathered++;
+      const ice = signalCandidate(event.candidate.toJSON(), this.mdnsOnly);
+      if (!ice) return;
+      const signal: Signal = { type: "candidate", ice };
+      if (buffer) buffer.push(signal);
+      else enqueue(signal);
+    };
+    await pc.setLocalDescription(type === "offer" ? await pc.createOffer() : await pc.createAnswer());
+    if (pc !== this.pc || !pc.localDescription) return;
+    // Send the description even with no initial candidates. Later candidates and
+    // incoming ICE checks can establish a direct route from either device.
+    await emit({ type, sdp: initialSdp(pc.localDescription.sdp) });
+    const pending = buffer;
+    buffer = undefined;
+    for (const signal of pending) enqueue(signal);
   }
 
   private attach(channel: RTCDataChannel) {

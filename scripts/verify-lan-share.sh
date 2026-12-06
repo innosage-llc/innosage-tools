@@ -25,3 +25,4 @@ fi
 node --test scripts/lan-share-network.test.mjs
 node --experimental-transform-types --test scripts/lan-share-cross-egress.test.mjs
 node scripts/lan-share.e2e.mjs
+node scripts/lan-share.e2e.mjs --late-one-way
