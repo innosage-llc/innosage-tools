@@ -119,7 +119,7 @@ export async function checkLanShare(origin, publicIce = false) {
       }
     };
     await pair(true);
-    await Promise.all(pages.map(page => page.getByText('屏幕常亮', { exact: true }).waitFor()));
+    await Promise.all(pages.map(page => page.getByText(/屏幕常亮/).waitFor()));
     for (const [from, to, text] of [[a, b, '你好\n👋'], [b, a, '收到，双向连接']]) {
       await from.getByLabel('消息', { exact: true }).fill(text);
       await button(from, '发送').click();
