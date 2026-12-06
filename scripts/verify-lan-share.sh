@@ -22,4 +22,5 @@ if ! ready http://127.0.0.1:8879/health || ! ready http://127.0.0.1:3187/tools/l
   tail -n 25 "$logdir/room.log" "$logdir/web.log"
   exit 1
 fi
+node --test scripts/lan-share-network.test.mjs
 node scripts/lan-share.e2e.mjs

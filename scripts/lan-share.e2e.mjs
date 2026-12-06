@@ -17,7 +17,7 @@ try {
   for (const page of [a, b]) {
     page.setDefaultTimeout(20_000);
     page.on('websocket', socket => {
-      if (!/\/room\/[a-f0-9]{64}$/.test(socket.url())) return;
+      if (!socket.url().endsWith('/nearby/v3')) return;
       socket.on('framesent', event => wire.push(String(event.payload)));
       socket.on('framereceived', event => wire.push(String(event.payload)));
     });
@@ -35,16 +35,12 @@ try {
     }
     await page.getByRole('textbox', { name: /设备名称/ }).fill(name);
     await page.getByRole('button', { name: '开始发现' }).click();
-    await page.waitForURL(/#[a-f0-9]{64}$/);
+    await page.getByRole('button', { name: '退出发现', exact: true }).waitFor();
+    assert.equal(new URL(page.url()).hash, '', 'Discovery must never require an invitation fragment');
   };
   const click = (page, name) => page.getByRole('button', { name, exact: true }).click();
   await open(a, url, 'synthetic-A-recorder');
-  const room = a.url();
-  await open(b, url, 'synthetic-B-other-room');
-  assert.notEqual(new URL(b.url()).hash, new URL(room).hash);
-  assert.equal(await a.getByText('synthetic-B-other-room', { exact: true }).count(), 0);
-  assert.equal(await b.getByText('synthetic-A-recorder', { exact: true }).count(), 0);
-  await open(b, room, 'synthetic-B-recorder');
+  await open(b, url, 'synthetic-B-recorder');
   try {
     await a.getByText('synthetic-B-recorder', { exact: true }).waitFor();
     await b.getByText('synthetic-A-recorder', { exact: true }).waitFor();
@@ -52,21 +48,26 @@ try {
     console.error('Discovery:', await a.getByRole('status').allTextContents(), await b.getByRole('status').allTextContents(), wire.map(frame => frame.length));
     throw error;
   }
-  const third = await (await aBrowser.newContext()).newPage();
-  await open(third, room, 'synthetic-C-third');
-  await third.getByText('无法加入房间。请检查网络，或等房间空出位置。', { exact: true }).waitFor();
-  await third.close();
-  await click(a, '发起对话');
+  await click(a, '配对 synthetic-B-recorder');
   assert.equal(await a.getByRole('textbox', { name: '消息', exact: true }).count(), 0);
   await click(b, '拒绝对话');
   await a.getByText('对方拒绝了对话请求。').waitFor();
-  await click(a, '发起对话');
+  await click(a, '配对 synthetic-B-recorder');
   await click(b, '同意对话');
   const text = 'LAN-Share synthetic hello 你好 👋';
   await a.getByRole('textbox', { name: '消息', exact: true }).fill(`${text}\n第二行`);
   await click(a, '发送');
   await b.getByText(`${text} 第二行`, { exact: true }).waitFor();
   await a.getByText('已送达', { exact: true }).waitFor();
+  const third = await (await aBrowser.newContext()).newPage();
+  await open(third, url, 'synthetic-C-third');
+  await a.getByText('synthetic-C-third', { exact: true }).waitFor();
+  await third.getByText('synthetic-B-recorder', { exact: true }).waitFor();
+  assert.equal(await third.getByRole('textbox', { name: '消息', exact: true }).count(), 0);
+  assert.equal(await third.getByText(`${text} 第二行`, { exact: true }).count(), 0);
+  await click(third, '退出发现');
+  await a.getByText('synthetic-C-third', { exact: true }).waitFor({ state: 'detached' });
+  await third.close();
   await b.getByRole('textbox', { name: '消息', exact: true }).fill('测试回复 ↩');
   await click(b, '发送');
   await a.getByText('测试回复 ↩', { exact: true }).waitFor();
@@ -87,12 +88,12 @@ try {
   await click(a, '取消传输');
   await b.getByText(/已取消/).waitFor();
   await click(b, '退出发现');
-  await a.getByText(/对方已离开|直连已断开/).waitFor();
+  await a.getByText('synthetic-B-recorder', { exact: true }).waitFor({ state: 'detached' });
   assert.ok(wire.length >= 4);
-  for (const marker of [text, 'native-test.bin', 'synthetic-A-recorder', 'v=0', new URL(room).hash.slice(1)]) {
+  for (const marker of [text, 'native-test.bin', 'synthetic-A-recorder', 'v=0']) {
     assert.ok(wire.every(frame => !frame.includes(marker)), 'Signal must contain no clear room secret, SDP or user content');
   }
-  console.log(`PASS ${safari ? 'Chromium ↔ WebKit' : 'Chromium ↔ Chromium'}: room isolation, discovery, chat consent, text round trip, file refusal/download/cancel, signaling privacy`);
+  console.log(`PASS ${safari ? 'Chromium ↔ WebKit' : 'Chromium ↔ Chromium'}: same-URL automatic discovery, pairing selection and chat isolation, text round trip, file refusal/download/cancel, signaling privacy`);
 } finally {
   if (safari) await bBrowser.close();
   await aBrowser.close();

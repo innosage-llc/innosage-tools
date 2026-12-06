@@ -1,29 +1,27 @@
-# 同桌传 · 技术方案与交付计划 r2
+# 同桌传 · 技术方案与交付计划 r3
 
-本文件记录 [PRD r2](README.md) 的实现决策。PRD 管用户可见的行为和验收，本文件管架构、费用与验证。
+本文件记录 [PRD r3](README.md) 的实现决策。PRD 定义体验和验收，本文件记录发现、直传、费用与验证。
 
-## 一个静态页面、一个房间服务
+## 无需邀请链接的发现
 
 ```mermaid
 flowchart LR
-  A[浏览器 A] <-->|加密信令 WSS| S[Staging Worker 与 SQLite DO]
-  B[浏览器 B] <-->|加密信令 WSS| S
-  A <-->|WebRTC DataChannel：文字与文件| B
+  A[浏览器 A] <-->|临时名册和加密信令| S[现有 staging Worker 与休眠 DO]
+  B[浏览器 B] <-->|临时名册和加密信令| S
+  A <-->|WebRTC 局域网直连：设备名、对话、文件| B
 ```
 
-- Tools Pages 部署静态页面。Staging Worker 根据衍生房间 ID 路由到最多两个在线连接的 Durable Object。发起者在自己的浏览器生成随机房间秘密，放在邀请链接的 `#` 后面。通过该秘密衍生房间 ID 和独立 AES-GCM 信令密钥。路由只使用房间 ID；秘密留在浏览器，房间服务转发密文。
-- 房间使用休眠 WebSocket，不用应用数据库、KV 或 R2，不保存聊天、文件名或文件内容。Cloudflare 处理 HTTP/WSS 连接元数据，包括连接 IP 和时刻。房间链接仅和预期的收件人分享，链接本身赋予进房资格。
-- 仅交换局域网 host 候选，接受局域网地址和浏览器生成的 `.local` 候选。不配置公共 STUN、TURN、远端数据中转或浏览器权限扩大。访客隔离导致直连失败时直接提示，不自动选择中继。
-- 通过设备直连才能交换显示名。对话需要用户确认，文件逐个确认后才分块传输并校验 SHA-256。接收方校验后回「已接收」。浏览器下载由用户另行触发，网页无法确认系统最后写到了哪个目录。离开或断开时释放本次对话和未完成内容。
+- 用户点击发现后，现有 Worker 按 Cloudflare 看见的 IPv4 出口或 IPv6 `/64` 路由到临时发现组。名册只包含在线连接的随机 ID 和临时公钥。没有数据库名册或应用日志；组标识、IP 和终端名不会出现在邀请链接或页面地址中。
+- 同一发现组只是缩小候选范围。浏览器通过临时 P‑256 公钥派生 AES-GCM 信令密钥，点对点加密 SDP；信任 staging 服务正确传递临时公钥。只有局域网 WebRTC 直连已经开启才互换设备显示名并列入附近列表。没有 STUN、TURN 或公网数据中转。
+- 每个在线组最多 12 个浏览器，候选组没有用户可见入口。任意设备配对仍需点选和对方同意，普通浏览器窗口一次只打开一个对话。已接收文件校验 SHA-256 后才报告收到，再由用户保存。聊天、文件名和文件字节走浏览器直连。
+- 两台设备若使用不同公网出口、不同 IP 协议族、VPN 或隐私代理，可能互相发现不了。访客隔离或浏览器限制可能阻止直连。网页没有跨浏览器的局域网广播接口。保留明确的失败提示，允许用户重新发现。
 
-## Free 与迁移边界
+## 费用、兼容与发布
 
-两人一轮约两次 Worker 入站升级及两次 DO 建连，另有少量 SDP 信令和运行时间。传文件无需调用 Worker。该数字是设计估算。Cloudflare Free 达到共享额度后会拒绝请求；首版不升级计划、不启用付费绑定、不部署生产。用量规模或离线要求发生变化时，将同样的房间信令接口迁回用户本地，无需改变 WebRTC 对话协议。
+复用 Free staging Worker 和 SQLite DO。两个浏览器各开一条 WebSocket，数据收发无需额外 Worker 调用。不新建付费绑定、不升级计划、不部署生产。现有 r2 私密房间协议暂保留，便于旧 staging 页面过渡。
 
-## 最短验证与发布顺序
+1. 本地验证发现分组、服务端名册、信令隔离和候选边界。在 CI 中从同一个普通地址打开独立浏览器，不交换 URL fragment，直接发现后测试主动配对、拒绝、文字与文件校验。
+2. 发布兼容的房间服务和新版静态 staging 页面，并核对实际发现服务能返回同组候选、隔离不同组。
+3. Founder 验收同一 Wi‑Fi 上的 iPhone Safari ↔ Android Chrome。失败时先区分无法进入同组和同组无法直连。首次验收仍使用真实设备。
 
-1. 本地用两个独立浏览器上下文测试同房发现、同意与拒绝、文字往返、文件拒收和真实下载校验。另验不同房间隔离及信令不包含明文内容。
-2. 使用现有 Tools staging 发布静态候选，房间服务单独部署到 staging 专用 Worker。核对 Free 与服务健康、来源限制和实际 staging 直连。
-3. Founder 用同一个 staging 链接在 iPhone Safari、Android Chrome 验收。提交实际失败条件和用量，按验收反馈决定后续合并与发布。
-
-[WebRTC 规范](https://www.w3.org/TR/webrtc/) · [Cloudflare Durable Objects 用量](https://developers.cloudflare.com/durable-objects/platform/pricing/)
+[Cloudflare 连接 IP](https://developers.cloudflare.com/fundamentals/reference/http-headers/#cf-connecting-ip) · [WebRTC 规范](https://www.w3.org/TR/webrtc/) · [Cloudflare DO 用量](https://developers.cloudflare.com/durable-objects/platform/pricing/)

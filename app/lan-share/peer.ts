@@ -12,9 +12,9 @@ export type View = {
   peer: string; discovery: string; chat: "idle" | "invited" | "waiting" | "open";
   messages: Message[]; incoming?: Transfer; outgoing?: Transfer; note: string;
 };
-type Signal = { type: "offer" | "answer"; sdp: string };
+export type Signal = { type: "offer" | "answer"; sdp: string };
 
-const blank: View = { peer: "", discovery: "正在等待同一个房间里的设备…", chat: "idle", messages: [], note: "" };
+export const blank: View = { peer: "", discovery: "正在发现同一局域网里的设备…", chat: "idle", messages: [], note: "" };
 const id = /^[a-f0-9-]{36}$/;
 const hash = /^[a-f0-9]{64}$/;
 const cleanName = (name: string) => name.replace(/[\x00-\x1f\x7f/\\]/g, "_").trim().slice(0, 180) || "download";
@@ -41,25 +41,13 @@ function localSdp(sdp: string) {
   return lines.join("\r\n");
 }
 
-// Separate the room's routing ID from its encryption key. Only the browser sees the URL fragment.
-export async function roomIdentity() {
-  const url = new URL(location.href);
-  const existing = url.hash.slice(1);
-  const secret = hash.test(existing) ? existing : hex(crypto.getRandomValues(new Uint8Array(32)));
-  url.hash = secret;
-  history.replaceState(null, "", url);
-  const [routing, keyBytes] = await Promise.all(["room", "signaling"].map(purpose =>
-    crypto.subtle.digest("SHA-256", encoder.encode(`${purpose}/${secret}`))));
-  return { href: url.href, room: hex(routing), key: await crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["encrypt", "decrypt"]) };
-}
-
-async function encode(signal: Signal, key: CryptoKey) {
+export async function encode(signal: Signal, key: CryptoKey) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const ciphertext = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, encoder.encode(JSON.stringify(signal))));
   return btoa(String.fromCharCode(...iv, ...ciphertext));
 }
 
-async function decode(data: string, key: CryptoKey): Promise<Signal> {
+export async function decode(data: string, key: CryptoKey): Promise<Signal> {
   const bytes = Uint8Array.from(atob(data), char => char.charCodeAt(0));
   const clear = await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes.slice(0, 12) }, key, bytes.slice(12));
   const signal = JSON.parse(new TextDecoder().decode(clear)) as Signal;
@@ -82,16 +70,13 @@ function gatheringComplete(pc: RTCPeerConnection) {
 }
 
 export class LanPeer {
-  private socket?: WebSocket;
   private pc?: RTCPeerConnection;
   private channel?: RTCDataChannel;
   private view: View = { ...blank, messages: [] };
   private incoming?: Incoming;
   private outgoing?: { file: File; digest: string };
-  private ready = false;
   private disposed = false;
   private timer?: ReturnType<typeof setTimeout>;
-  private signalQueue = Promise.resolve();
 
   constructor(private readonly name: string, private readonly publish: (view: View) => void) {}
 
@@ -100,58 +85,31 @@ export class LanPeer {
     if (!this.disposed) this.publish(this.view);
   }
 
-  start(room: string, key: CryptoKey) {
-    const signalBase = process.env.NEXT_PUBLIC_LAN_SHARE_SIGNAL ?? stageSignal;
-    this.update(blank);
-    const socket = new WebSocket(`${signalBase}/room/${room}`);
-    this.socket = socket;
-    const emit = async (signal: Signal) => {
-      const data = await encode(signal, key);
-      if (socket.readyState === WebSocket.OPEN) socket.send(data);
-    };
-    socket.onmessage = ({ data }) => {
-      this.signalQueue = this.signalQueue.then(async () => {
-        if (this.disposed) return;
-        const message = JSON.parse(data) as { kind: string; initiator?: boolean; data?: string };
-        if (message.kind === "ready") {
-          this.ready = true;
-          if (message.initiator) {
-            const pc = this.openPeer();
-            this.attach(pc.createDataChannel("tablesend-r2"));
-            await pc.setLocalDescription(await pc.createOffer());
-            await this.describe(pc, "offer", emit);
-          }
-        }
-        if (message.kind === "signal" && typeof message.data === "string") {
-          const signal = await decode(message.data, key);
-          if (this.disposed) return;
-          if (signal.type === "offer") {
-            const pc = this.openPeer();
-            await pc.setRemoteDescription(signal);
-            await pc.setLocalDescription(await pc.createAnswer());
-            await this.describe(pc, "answer", emit);
-          } else if (this.pc?.signalingState === "have-local-offer") {
-            await this.pc.setRemoteDescription(signal);
-          }
-        }
-        if (message.kind === "leave") {
-          this.disconnectPeer();
-          this.update({ discovery: "对方已离开。继续等待同一个房间里的设备…" });
-        }
-      }).catch((error: unknown) => {
-        this.disconnectPeer();
-        this.update({ discovery: error instanceof Error ? error.message : "局域网连接失败。" });
-      });
-    };
-    socket.onclose = () => {
-      if (this.view.peer) return; // An already-established direct connection can continue.
-      this.update({ discovery: this.ready ? "房间连接已断开，请重新开始发现。" : "无法加入房间。请检查网络，或等房间空出位置。" });
-    };
+  async negotiate(signal: Signal | undefined, emit: (signal: Signal) => Promise<void>) {
+    if (this.disposed) return;
+    if (!signal) {
+      const pc = this.openPeer();
+      this.attach(pc.createDataChannel("tablesend-r3"));
+      await pc.setLocalDescription(await pc.createOffer());
+      await this.describe(pc, "offer", emit);
+    } else if (signal.type === "offer" && !this.pc) {
+      const pc = this.openPeer();
+      await pc.setRemoteDescription(signal);
+      await pc.setLocalDescription(await pc.createAnswer());
+      await this.describe(pc, "answer", emit);
+    } else if (signal.type === "answer" && this.pc?.signalingState === "have-local-offer") {
+      await this.pc.setRemoteDescription(signal);
+    }
+  }
+
+  fail(error: unknown) {
+    this.disconnectPeer();
+    this.update({ discovery: error instanceof Error ? error.message : "局域网连接失败。" });
   }
 
   private openPeer() {
     this.disconnectPeer();
-    this.update({ discovery: "找到房间里的设备，正在检查局域网直连…" });
+    this.update({ discovery: "正在检查局域网直连…" });
     const pc = new RTCPeerConnection({ iceServers: [] });
     this.pc = pc;
     pc.ondatachannel = event => this.attach(event.channel);
@@ -176,7 +134,6 @@ export class LanPeer {
     this.channel = channel;
     channel.binaryType = "arraybuffer";
     channel.onopen = () => {
-      clearTimeout(this.timer);
       this.send({ type: "hello", name: this.name });
     };
     channel.onclose = () => {
@@ -211,7 +168,6 @@ export class LanPeer {
 
   close() {
     this.disposed = true;
-    this.socket?.close();
     this.disconnectPeer();
   }
 
@@ -221,12 +177,24 @@ export class LanPeer {
   }
 
   invite() {
-    if (this.view.peer && this.send({ type: "invite" })) this.update({ chat: "waiting", note: "" });
+    if (this.view.chat === "idle" && this.view.peer && this.send({ type: "invite" })) this.update({ chat: "waiting", note: "" });
   }
 
   answer(accepted: boolean) {
     if (this.view.chat !== "invited") return;
     if (this.send({ type: "answer", accepted })) this.update({ chat: accepted ? "open" : "idle", note: "" });
+  }
+
+  leaveChat() {
+    if (this.view.chat !== "idle") this.send({ type: "leave-chat" });
+    this.resetChat();
+  }
+
+  private resetChat() {
+    if (this.incoming?.view.url) URL.revokeObjectURL(this.incoming.view.url);
+    this.incoming = undefined;
+    this.outgoing = undefined;
+    this.update({ chat: "idle", messages: [], incoming: undefined, outgoing: undefined, note: "" });
   }
 
   text(value: string) {
@@ -284,10 +252,12 @@ export class LanPeer {
     if (!input || typeof input !== "object") return;
     const data = input as Record<string, unknown>;
     if (data.type === "hello" && typeof data.name === "string" && !this.view.peer) {
+      clearTimeout(this.timer);
       this.update({ peer: data.name.slice(0, 48).trim() || "附近设备", discovery: "已找到附近设备" });
       return;
     }
     if (!this.view.peer) return;
+    if (data.type === "leave-chat") { this.resetChat(); return; }
     if (data.type === "invite" && this.view.chat === "idle") this.update({ chat: "invited", note: "" });
     else if (data.type === "invite" && this.view.chat === "waiting") {
       this.send({ type: "answer", accepted: true });

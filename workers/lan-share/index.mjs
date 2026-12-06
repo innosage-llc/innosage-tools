@@ -1,37 +1,69 @@
 import { DurableObject } from 'cloudflare:workers';
+import { networkGroup } from './network.mjs';
 
 const stage = /^https:\/\/(?:tools-staging\.innosage\.co|[a-z0-9-]+\.innosage-tools\.pages\.dev)$/;
 const local = /^http:\/\/(?:localhost|127\.0\.0\.1):\d+$/;
-const roomPath = /^\/room\/([a-f0-9]{64})$/;
+const legacyPath = /^\/room\/([a-f0-9]{64})$/;
+const publicKey = /^B[A-Za-z0-9+/]{86}=$/;
 const encryptedEnvelope = /^[A-Za-z0-9+/]+={0,2}$/;
+const peerId = /^[a-f0-9-]{36}$/;
+const maxNearby = 12;
+
 const send = (socket, message) => {
   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
 };
 
 export class Room extends DurableObject {
-  fetch() {
-    const peers = this.ctx.getWebSockets().filter(socket => socket.readyState === WebSocket.OPEN);
-    if (peers.length >= 2) return new Response('Room is full', { status: 409 });
+  openSockets() {
+    return this.ctx.getWebSockets().filter(socket => socket.readyState === WebSocket.OPEN);
+  }
+
+  fetch(request) {
+    const nearby = new URL(request.url).pathname === '/nearby/v3';
+    const peers = this.openSockets();
+    if (peers.length >= (nearby ? maxNearby : 2)) return new Response('Discovery is full', { status: 409 });
     const [client, server] = Object.values(new WebSocketPair());
-    this.ctx.acceptWebSocket(server);
-    send(server, { kind: 'ready', initiator: peers.length === 1 });
+    this.ctx.acceptWebSocket(server, nearby ? [crypto.randomUUID()] : []);
+    if (!nearby) send(server, { kind: 'ready', initiator: peers.length === 1 });
     return new Response(null, { status: 101, webSocket: client });
   }
 
   webSocketMessage(socket, data) {
-    // Route opaque end-to-end encrypted signaling only. No application payloads.
-    if (typeof data !== 'string' || data.length > 16100 || !encryptedEnvelope.test(data)) {
-      socket.close(1008, 'Invalid signaling envelope');
+    if (typeof data !== 'string' || data.length > 16384) return socket.close(1008, 'Invalid signaling envelope');
+    const [id] = this.ctx.getTags(socket);
+    if (!id) {
+      if (!encryptedEnvelope.test(data)) return socket.close(1008, 'Invalid signaling envelope');
+      send(this.openSockets().find(other => other !== socket), { kind: 'signal', data });
       return;
     }
-    send(this.ctx.getWebSockets().find(peer => peer !== socket && peer.readyState === WebSocket.OPEN), {
-      kind: 'signal', data,
-    });
+
+    let message;
+    try { message = JSON.parse(data); } catch { return socket.close(1008, 'Invalid signaling envelope'); }
+    if (message?.kind === 'register' && !socket.deserializeAttachment() &&
+        typeof message.key === 'string' && publicKey.test(message.key)) {
+      const peers = this.openSockets().filter(other => other !== socket && other.deserializeAttachment());
+      socket.serializeAttachment(message.key);
+      send(socket, { kind: 'ready', id, peers: peers.map(other => ({ id: this.ctx.getTags(other)[0], key: other.deserializeAttachment() })) });
+      for (const other of peers) send(other, { kind: 'join', id, key: message.key });
+      return;
+    }
+    if (message?.kind === 'signal' && socket.deserializeAttachment() && typeof message.to === 'string' && peerId.test(message.to) && message.to !== id &&
+        typeof message.data === 'string' && encryptedEnvelope.test(message.data)) {
+      const other = this.ctx.getWebSockets(message.to)[0];
+      if (other?.deserializeAttachment()) send(other, { kind: 'signal', id, data: message.data });
+      return;
+    }
+    socket.close(1008, 'Invalid signaling envelope');
   }
 
   webSocketClose(socket) {
+    const [id] = this.ctx.getTags(socket);
     socket.close(1000);
-    send(this.ctx.getWebSockets().find(peer => peer !== socket && peer.readyState === WebSocket.OPEN), { kind: 'leave' });
+    const peers = this.openSockets().filter(other => other !== socket);
+    if (!id) send(peers[0], { kind: 'leave' });
+    else if (socket.deserializeAttachment()) {
+      for (const other of peers) if (other.deserializeAttachment()) send(other, { kind: 'leave', id });
+    }
   }
 }
 
@@ -39,15 +71,18 @@ const worker = {
   fetch(request, env) {
     const path = new URL(request.url).pathname;
     if (path === '/health') return new Response('ok', { headers: { 'X-Robots-Tag': 'noindex' } });
-    const room = roomPath.exec(path)?.[1];
-    if (!room || request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
+    const room = legacyPath.exec(path)?.[1];
+    const nearby = path === '/nearby/v3';
+    if ((!room && !nearby) || request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
       return new Response('Not found', { status: 404 });
     }
     const origin = request.headers.get('Origin') ?? '';
-    if (!stage.test(origin) && !(env.LOCAL_TEST === '1' && local.test(origin))) {
-      return new Response('Forbidden', { status: 403 });
-    }
-    return env.ROOMS.getByName(room).fetch(request);
+    const dev = env.LOCAL_TEST === '1' && local.test(origin);
+    if (!stage.test(origin) && !dev) return new Response('Forbidden', { status: 403 });
+    if (room) return env.ROOMS.getByName(room).fetch(request);
+    const group = networkGroup(request.headers.get('CF-Connecting-IPv6') ?? request.headers.get('CF-Connecting-IP')) ?? (dev ? 'loopback' : null);
+    if (!group) return new Response('Discovery unavailable', { status: 400 });
+    return env.ROOMS.getByName(`nearby-v3:${group}`).fetch(request);
   },
 };
 
