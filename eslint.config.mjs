@@ -11,7 +11,7 @@ const eslintConfig = defineConfig([
     ".next/**",
     "out/**",
     ".deploy/**",
-    ".wrangler/**",
+    "**/.wrangler/**",
     "build/**",
     "public/video-scissors/ffmpeg/**",
     "public/byos-demo/**",

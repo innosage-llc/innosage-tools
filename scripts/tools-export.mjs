@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const toolDocuments = [
-  'index', 'audio-splitter', 'image-joiner', 'markdown-to-pdf', 'meeting-fixer', 'qrcode',
+  'index', 'audio-splitter', 'image-joiner', 'lan-share', 'markdown-to-pdf', 'meeting-fixer', 'qrcode',
   'recorder', 'source', 'svg-to-image', 'url-to-qrcode', 'video-scissors', 'video-to-gif', 'visual-remix',
 ];
 
@@ -12,7 +12,7 @@ export function sha256(bytes, encoding = 'hex') {
   return createHash('sha256').update(bytes).digest(encoding);
 }
 
-export function documentPolicy(html, connectToGitHub = false) {
+export function documentPolicy(html, connectToGitHub = false, signal = "") {
   const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)]
     .filter(([, attributes, body]) => body && !/\bsrc\s*=/i.test(attributes))
     .map(([, , body]) => `'sha256-${sha256(body, 'base64')}'`);
@@ -23,7 +23,7 @@ export function documentPolicy(html, connectToGitHub = false) {
     "img-src 'self' blob: data:",
     "media-src 'self' blob: data:",
     "font-src 'self'",
-    `connect-src 'self' blob:${connectToGitHub ? ' https://api.github.com' : ''}`,
+    `connect-src 'self' blob:${connectToGitHub ? ' https://api.github.com' : ''}${signal ? ` ${signal}` : ''}`,
     "worker-src 'self' blob:",
     "base-uri 'none'",
     "form-action 'none'",
@@ -35,7 +35,9 @@ export function applyExportPolicy(directory) {
   for (const document of toolDocuments) {
     const file = join(directory, `${document}.html`);
     const html = readFileSync(file, 'utf8');
-    const policy = documentPolicy(html, document === 'source');
+    const signal = document === 'lan-share' ? (process.env.NEXT_PUBLIC_LAN_SHARE_SIGNAL || 'wss://innosage-tools-lan-share-staging.innosage-draft.workers.dev') : '';
+    if (signal && !/^wss?:\/\/[a-z0-9.-]+(?::[0-9]+)?$/.test(signal)) throw new Error('Invalid LAN Share signaling origin');
+    const policy = documentPolicy(html, document === 'source', signal);
     if (!html.includes('<head>')) throw new Error(`Missing head in ${document}.html`);
     // The document retains its policy when a proxy does not preserve Pages headers.
     const meta = `<meta http-equiv="Content-Security-Policy" content="${policy}"><meta name="referrer" content="no-referrer">`;
