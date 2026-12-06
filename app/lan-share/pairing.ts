@@ -122,6 +122,7 @@ export async function selectedRoute(pc: RTCPeerConnection) {
   if (!pair) return "";
   const endpoints = [stats.get(pair.localCandidateId)?.candidateType, stats.get(pair.remoteCandidateId)?.candidateType];
   if (endpoints.every(type => type === "host")) return "本地地址直连";
-  if (endpoints.some(type => type === "srflx" || type === "prflx")) return "公网映射直连";
+  if (endpoints.some(type => type === "srflx")) return "公网映射直连";
+  if (endpoints.some(type => type === "prflx")) return "对端探测直连";
   return "";
 }
