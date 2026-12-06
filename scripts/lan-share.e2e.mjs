@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { chromium } from 'playwright';
 import jsQR from 'jsqr';
 import { PNG } from 'pngjs';
@@ -41,6 +42,11 @@ export async function checkLanShare(origin, publicIce = false) {
         window.RTCPeerConnection = class extends Native {
           constructor(configuration) {
             super(usePublicIce ? configuration : { iceServers: [] });
+            window.__setConnectionState = state => {
+              if (state) Object.defineProperty(this, 'connectionState', { configurable: true, value: state });
+              else delete this.connectionState;
+              this.dispatchEvent(new Event('connectionstatechange'));
+            };
             const trace = { ice: [], candidates: [] };
             window.__fixturePeers.push(trace);
             this.oniceconnectionstatechange = () => trace.ice.push(this.iceConnectionState);
@@ -208,7 +214,17 @@ export async function checkLanShare(origin, publicIce = false) {
     await a.waitForFunction(() => typeof window.__chooseDestination === 'function');
     await b.getByText(/等待接收确认/).last().waitFor();
     assert.equal(await a.evaluate(() => window.__diskProof.bytes), 0, 'no bytes before selecting a location');
-    await a.evaluate(() => window.__chooseDestination());
+    await Promise.all(pages.map(page => page.evaluate(() => window.__setConnectionState('disconnected'))));
+    await Promise.all(pages.map(page => page.getByText('等待连接恢复…', { exact: true }).waitFor()));
+    await a.evaluate(() => {
+      window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+      window.__chooseDestination();
+    });
+    await a.waitForFunction(() => window.__diskProof.openedAt > 0);
+    await b.getByText(/等待接收确认/).last().waitFor();
+    assert.equal(await a.evaluate(() => window.__diskProof.bytes), 0, 'no bytes while the picker returns to a disconnected session');
+    await Promise.all(pages.map(page => page.evaluate(() => window.__setConnectionState(null))));
+    await Promise.all(pages.map(page => page.getByText('已连接', { exact: true }).waitFor()));
     await a.getByText(/MiB\/s|KiB\/s|B\/s/).first().waitFor();
     try {
       await a.getByText(/文件已接收并保存/).waitFor({ timeout: 55_000 });
@@ -222,14 +238,17 @@ export async function checkLanShare(origin, publicIce = false) {
       const directory = await navigator.storage.getDirectory();
       const handle = await directory.getFileHandle('tablesend-e2e-disk.bin');
       const file = await handle.getFile();
-      await directory.removeEntry(handle.name);
       window.showSaveFilePicker = undefined;
-      return { ...window.__diskProof, size: file.size };
+      const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+      const sha256 = [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('');
+      await directory.removeEntry(handle.name);
+      return { ...window.__diskProof, size: file.size, sha256 };
     });
     assert.equal(disk.size, largeBytes);
     assert.equal(disk.bytes, largeBytes);
+    assert.equal(disk.sha256, createHash('sha256').update(Buffer.alloc(largeBytes, 0xfb)).digest('hex'));
     assert.ok(disk.firstWrite >= disk.openedAt && disk.closed);
-    console.log(`PASS chose location before streaming ${largeBytes} bytes; committed after ${Math.round(disk.elapsed)}ms`);
+    console.log(`PASS preserved picker session, gated transfer until recovery and verified ${largeBytes} bytes; committed after ${Math.round(disk.elapsed)}ms`);
 
     await b.evaluate(() => {
       const slice = File.prototype.slice;

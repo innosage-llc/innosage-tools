@@ -17,6 +17,7 @@ type Session = {
   expires: number;
   role: "offer" | "answer";
   timer?: ReturnType<typeof setTimeout>;
+  recoveryTimer?: ReturnType<typeof setTimeout>;
   chat?: PeerChat;
 };
 const emptyChat: ChatView = { messages: [], note: "" };
@@ -27,6 +28,8 @@ const filePhases = {
   offered: "等待接收确认", sending: "正在发送", receiving: "正在接收", received: "文件已接收",
   declined: "已拒收", cancelled: "已取消", failed: "传输失败，未确认送达",
 };
+const recoveryGraceMs = 60_000;
+const reconnectNotice = "连接已断开，请重新配对。";
 const connectionError = "无法建立直连。请检查网络后重新配对。";
 
 function byteUnits(bytes: number) {
@@ -75,7 +78,7 @@ function MediaPreview({ src, type, name }: { src: string; type: string; name: st
         className="mb-2 max-w-full" />;
 }
 
-function FileTransfer({ file, mine, chat }: { file: Transfer; mine?: boolean; chat?: PeerChat }) {
+function FileTransfer({ file, mine, chat, paused }: { file: Transfer; mine?: boolean; chat?: PeerChat; paused?: boolean }) {
   const type = mediaType(file.name);
   const kind = type?.startsWith("image/") ? "图片" : type?.startsWith("video/") ? "视频" : type ? "音频" : "文件";
   const active = file.phase === "sending" || file.phase === "receiving";
@@ -98,13 +101,13 @@ function FileTransfer({ file, mine, chat }: { file: Transfer; mine?: boolean; ch
         <p className="mt-1 text-sm text-zinc-600">文件先写入浏览器临时空间，接收完成后可保存。</p>}
       <div className="mt-2 flex flex-wrap gap-2 empty:hidden">
         {file.phase === "offered" && !mine && <>
-          <button className={primary} disabled={file.choosing} onClick={() => void chat?.acceptFile(true)}>
+          <button className={primary} disabled={file.choosing || paused} onClick={() => void chat?.acceptFile(true)}>
             {file.choosing ? "正在打开保存位置…" : canPick ? "选择位置并接收" : "接收文件"}
           </button>
-          <button className={secondary} onClick={() => void chat?.acceptFile(false)}>拒收</button>
+          <button className={secondary} disabled={paused} onClick={() => void chat?.acceptFile(false)}>拒收</button>
         </>}
         {(active || (mine && file.phase === "offered")) && (
-          <button className={secondary} onClick={() => chat?.cancelFile(mine ? "outgoing" : "incoming")}>取消传输</button>
+          <button className={secondary} disabled={paused} onClick={() => chat?.cancelFile(mine ? "outgoing" : "incoming")}>取消传输</button>
         )}
         {file.url && <a className={primary} href={file.url} download={file.name}>保存文件</a>}
       </div>
@@ -116,6 +119,7 @@ function closeSession(session: Session | null, notify = false) {
   if (!session) return false;
   session.signal.abort();
   clearTimeout(session.timer);
+  clearTimeout(session.recoveryTimer);
   const interrupted = session.chat?.release(notify) ?? false;
   if (notify && session.chat) {
     // Give the ordered channel a moment to deliver the disconnect before closing the transport.
@@ -190,15 +194,31 @@ export default function LanShare() {
           updateRoute();
         };
         channel.onopen = connect;
-        channel.onclose = () => { if (session.current === current) finish("连接已断开。"); };
+        channel.onclose = () => { if (session.current === current) finish(reconnectNotice); };
         if (channel.readyState === "open") connect();
       };
-      pc.onconnectionstatechange = () => {
+      const checkConnection = () => {
         if (session.current !== current) return;
-        if (pc.connectionState === "failed" || pc.connectionState === "closed" || pc.connectionState === "disconnected") {
-          finish(current.chat ? "连接已断开。" : connectionError);
+        const state = pc.connectionState;
+        if (state === "failed" || state === "closed" || (state === "disconnected" && !current.chat)) {
+          finish(current.chat ? reconnectNotice : connectionError);
+        } else if (state === "connected") {
+          clearTimeout(current.recoveryTimer);
+          current.recoveryTimer = undefined;
+          current.chat?.setPaused(false);
+        } else if (state === "disconnected" && current.chat && current.recoveryTimer === undefined) {
+          current.chat.setPaused(true);
+          current.recoveryTimer = setTimeout(() => {
+            if (session.current !== current) return;
+            if (pc.connectionState === "connected") checkConnection();
+            else finish(reconnectNotice);
+          }, recoveryGraceMs);
         }
       };
+      pc.onconnectionstatechange = checkConnection;
+      const onVisible = () => { if (document.visibilityState === "visible") checkConnection(); };
+      document.addEventListener("visibilitychange", onVisible, { signal: current.signal.signal });
+      window.addEventListener("pageshow", onVisible, { signal: current.signal.signal });
       current.timer = setTimeout(() => finish("配对码已过期，请重新生成。"), Math.max(0, current.expires - Date.now()));
       if (invitation) {
         pc.ondatachannel = ({ channel }) => onChannel(channel);
@@ -216,7 +236,7 @@ export default function LanShare() {
 
   useEffect(() => {
     void start();
-    const onPageHide = () => finish("连接已断开。");
+    const onPageHide = (event: PageTransitionEvent) => { if (!event.persisted) finish(reconnectNotice); };
     window.addEventListener("pagehide", onPageHide);
     return () => {
       window.removeEventListener("pagehide", onPageHide);
@@ -274,7 +294,7 @@ export default function LanShare() {
       {phase === "chat" ? (
         <>
           <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-zinc-200 pb-3 text-sm text-zinc-600">
-            <p role="status">已连接</p>
+            <p role="status">{view.paused ? "等待连接恢复…" : "已连接"}</p>
             {route && <span>· {route}</span>}
             <span>· {awake ? "屏幕常亮" : "请保持网页在前台"}</span>
           </div>
@@ -287,7 +307,7 @@ export default function LanShare() {
               <li key={`${entry.mine}-${"file" in entry ? "file" : "text"}-${entry.id}`}
                 className={`flex ${entry.mine ? "justify-end" : "justify-start"}`}>
                 {"file" in entry ? (
-                  <div className="max-w-[90%]"><FileTransfer file={entry.file} mine={entry.mine} chat={chat} /></div>
+                  <div className="max-w-[90%]"><FileTransfer file={entry.file} mine={entry.mine} chat={chat} paused={view.paused} /></div>
                 ) : (
                   <div className="max-w-[90%]">
                     <p className={`whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2.5 text-sm ${entry.mine ? "bg-orange-50" : "bg-zinc-100"}`}>{entry.text}</p>
@@ -309,7 +329,7 @@ export default function LanShare() {
               title="添加媒体或文件">
               <Plus aria-hidden="true" size={18} />
               <input aria-label="选择文件" className="absolute inset-0 size-full cursor-pointer opacity-0" type="file"
-                disabled={view.preparing || view.outgoing?.phase === "offered" || view.outgoing?.phase === "sending"}
+                disabled={view.paused || view.preparing || view.outgoing?.phase === "offered" || view.outgoing?.phase === "sending"}
                 onChange={event => {
                   const file = event.target.files?.[0];
                   event.target.value = "";
@@ -322,7 +342,7 @@ export default function LanShare() {
             <textarea aria-label="消息" placeholder="输入消息" rows={1} value={draft} maxLength={4000}
               className="min-h-11 min-w-0 flex-1 resize-none rounded-xl border border-zinc-300 px-3 py-2.5 text-base focus:border-orange-500 focus:ring-4 focus:ring-orange-100 focus:outline-none"
               onChange={event => setDraft(event.target.value)} />
-            <button type="submit" className={primary} disabled={!draft.trim()}>发送</button>
+            <button type="submit" className={primary} disabled={view.paused || !draft.trim()}>发送</button>
           </form>
         </>
       ) : (

@@ -51,6 +51,7 @@ export type ChatView = {
   incoming?: Transfer;
   outgoing?: Transfer;
   preparing?: boolean;
+  paused?: boolean;
   note: string;
 };
 
@@ -112,6 +113,8 @@ export class PeerChat {
   private incoming?: Incoming;
   private outgoing?: Outgoing;
   private closed = false;
+  private pausedUntil?: Promise<void>;
+  private resume?: () => void;
   private readonly previews = new Set<string>();
   private readonly savedTemporary = new Set<Destination>();
 
@@ -137,9 +140,23 @@ export class PeerChat {
     };
   }
 
+  setPaused(paused: boolean) {
+    if (this.closed || paused === !!this.pausedUntil) return;
+    if (paused) this.pausedUntil = new Promise(resolve => { this.resume = resolve; });
+    else this.resumeSending();
+    this.update({ paused });
+  }
+
+  private resumeSending() {
+    this.pausedUntil = undefined;
+    this.resume?.();
+    this.resume = undefined;
+  }
+
   release(notify: boolean) {
     if (notify) this.send({ type: "disconnect" });
     this.closed = true;
+    this.resumeSending();
     this.channel.onmessage = null;
     const interrupted = [this.view.incoming, this.view.outgoing].some(file =>
       file && ["offered", "receiving", "sending"].includes(file.phase));
@@ -175,7 +192,7 @@ export class PeerChat {
   }
 
   text(value: string) {
-    if (!value.trim() || value.length > 4000) return false;
+    if (this.pausedUntil || !value.trim() || value.length > 4000) return false;
     const messageId = crypto.randomUUID();
     if (!this.send({ type: "text", id: messageId, text: value })) return false;
     this.update({ messages: [...this.view.messages, { id: messageId, text: value, mine: true, delivered: false }] });
@@ -183,13 +200,14 @@ export class PeerChat {
   }
 
   async offer(file: File) {
-    if (this.closed || this.outgoing) return;
+    if (this.closed || this.pausedUntil || this.outgoing) return;
     if (file.size > fileLimit) { this.update({ note: "此版本每份文件最多 64 MiB。" }); return; }
     const pending: Outgoing = { file, digest: "", abort: new AbortController(), confirmed: 0 };
     this.outgoing = pending;
     this.update({ preparing: true, note: "" });
     try {
       pending.digest = await digest(file, pending.abort.signal);
+      while (this.pausedUntil && this.outgoing === pending) await this.pausedUntil;
       if (this.outgoing !== pending) return;
       const transfer = { id: crypto.randomUUID(), name: cleanName(file.name), size: file.size };
       if (!this.send({ type: "offer", ...transfer, digest: pending.digest })) throw new Error("disconnected");
@@ -202,7 +220,7 @@ export class PeerChat {
 
   async acceptFile(accepted: boolean) {
     const incoming = this.incoming;
-    if (!incoming || incoming.view.phase !== "offered") return;
+    if (this.pausedUntil || !incoming || incoming.view.phase !== "offered") return;
     if (!accepted) {
       this.send({ type: "file-answer", id: incoming.view.id, accepted: false });
       this.inPhase("declined");
@@ -218,6 +236,8 @@ export class PeerChat {
         return;
       }
       incoming.destination = destination;
+      while (this.pausedUntil && this.incoming === incoming && incoming.view.phase === "offered") await this.pausedUntil;
+      if (this.incoming !== incoming || incoming.view.phase !== "offered") return;
       if (!this.send({ type: "file-answer", id: incoming.view.id, accepted: true, window: receiveWindow })) {
         this.inPhase("failed");
         return;
@@ -232,6 +252,7 @@ export class PeerChat {
   }
 
   cancelFile(direction: "incoming" | "outgoing") {
+    if (this.pausedUntil) return;
     const transfer = this.view[direction];
     if (!transfer || !["offered", "sending", "receiving"].includes(transfer.phase)) return;
     this.send({ type: "cancel", id: transfer.id });
@@ -413,12 +434,14 @@ export class PeerChat {
         if (channel.bufferedAmount > bufferedLimit) await waitForBuffer(channel, pending.abort.signal);
         if (this.outgoing !== pending || channel.readyState !== "open") return;
         const chunk = await pending.file.slice(offset, end).arrayBuffer();
+        while (this.pausedUntil && this.outgoing === pending) await this.pausedUntil;
         if (this.outgoing !== pending || channel.readyState !== "open") return;
         const frame = new Uint8Array(idBytes + chunk.byteLength);
         frame.set(header);
         frame.set(new Uint8Array(chunk), idBytes);
         channel.send(frame);
       }
+      while (this.pausedUntil && this.outgoing === pending) await this.pausedUntil;
       if (this.outgoing === pending && !this.send({ type: "file-end", id: transfer.id })) throw new Error("disconnected");
     } catch {
       if (this.outgoing === pending) {
