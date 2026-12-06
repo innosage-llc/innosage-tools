@@ -1,6 +1,6 @@
 import { decode, encode, LanPeer, stageSignal, type Signal, type View } from "./peer";
 
-type Member = { id: string; key: string };
+type Member = { id: string; key: string; sameEgress?: boolean };
 export type NearbyDevice = { id: string; view: View };
 type RosterUpdate = { devices: NearbyDevice[]; status: string };
 type PeerState = { peer: LanPeer; key: Promise<CryptoKey>; queue: Promise<void> };
@@ -8,7 +8,7 @@ type DiscoveryMessage = (Member & { kind: "join" }) | { kind: "ready"; id: strin
   { kind: "signal"; id: string; data: string } | { kind: "leave"; id: string };
 
 const waiting = "正在发现附近设备。请让对方也点击「开始发现」。";
-const noPeers = "暂未发现附近设备。请确认两台设备已开始发现、都连着同一 Wi-Fi，并检查 VPN 或隐私代理。";
+const noPeers = "还没收到其他设备的发现请求。请让另一台设备也点击「开始发现」。";
 const notReachable = "发现候选设备，但无法直连。请检查局域网权限，或改用允许设备互访的 Wi-Fi。";
 const available = "请选择要配对的设备。";
 const deviceId = /^[a-f0-9-]{36}$/;
@@ -20,7 +20,7 @@ async function sharedKey(privateKey: CryptoKey, publicKey: string, pair: string)
   const shared = await crypto.subtle.deriveBits({ name: "ECDH", public: remote }, privateKey, 256);
   const input = await crypto.subtle.importKey("raw", shared, "HKDF", false, ["deriveKey"]);
   const encoder = new TextEncoder();
-  return crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: encoder.encode("tablesend-r3"), info: encoder.encode(pair) },
+  return crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: encoder.encode("tablesend-r4"), info: encoder.encode(pair) },
     input, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
 }
 
@@ -46,7 +46,7 @@ export class LanDiscovery {
       history.replaceState(null, "", url);
     }
     const endpoint = process.env.NEXT_PUBLIC_LAN_SHARE_SIGNAL ?? stageSignal;
-    const socket = new WebSocket(`${endpoint}/nearby/v3`);
+    const socket = new WebSocket(`${endpoint}/nearby/v4`);
     this.socket = socket;
     this.emit();
     socket.onopen = () => socket.send(JSON.stringify({ kind: "register", key: btoa(String.fromCharCode(...bytes)) }));
@@ -99,7 +99,7 @@ export class LanDiscovery {
     const key = sharedKey(privateKey, member.key, canonicalPair);
     // A peer may leave before sending a signal. Observe key import failure even then.
     void key.catch(() => this.remove(member.id));
-    const peer = new LanPeer(this.name, view => { this.views.set(member.id, view); this.emit(); });
+    const peer = new LanPeer(this.name, view => { this.views.set(member.id, view); this.emit(); }, member.sameEgress !== true);
     this.peers.set(member.id, { peer, key, queue: Promise.resolve() });
     if (initiator) this.queue(member.id);
   }

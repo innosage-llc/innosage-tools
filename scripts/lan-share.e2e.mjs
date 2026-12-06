@@ -17,7 +17,7 @@ try {
   for (const page of [a, b]) {
     page.setDefaultTimeout(20_000);
     page.on('websocket', socket => {
-      if (!socket.url().endsWith('/nearby/v3')) return;
+      if (!socket.url().endsWith('/nearby/v4')) return;
       socket.on('framesent', event => wire.push(String(event.payload)));
       socket.on('framereceived', event => wire.push(String(event.payload)));
     });

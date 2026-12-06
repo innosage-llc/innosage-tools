@@ -23,4 +23,5 @@ if ! ready http://127.0.0.1:8879/health || ! ready http://127.0.0.1:3187/tools/l
   exit 1
 fi
 node --test scripts/lan-share-network.test.mjs
+node --experimental-transform-types --test scripts/lan-share-cross-egress.test.mjs
 node scripts/lan-share.e2e.mjs

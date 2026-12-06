@@ -35,9 +35,20 @@ export function isLanCandidate(line: string) {
   return /^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|169\.254\.)/.test(address);
 }
 
-function localSdp(sdp: string) {
-  const lines = sdp.split(/\r?\n/).filter(line => !line.startsWith("a=candidate:") || isLanCandidate(line));
-  if (!lines.some(isLanCandidate)) throw new Error("浏览器没有提供可用的局域网连接。请确认同一 Wi-Fi，并允许局域网访问。");
+export function localSdp(sdp: string, mdnsOnly: boolean) {
+  const lines = sdp.split(/\r?\n/).flatMap(line => {
+    if (line.startsWith("a=remote-candidates:")) return [];
+    if (!mdnsOnly && !line.startsWith("a=candidate:")) return [line];
+    if (line.startsWith("o=")) return [line.replace(/ IN IP[46] \S+$/, " IN IP4 0.0.0.0")];
+    if (line.startsWith("c=")) return ["c=IN IP4 0.0.0.0"];
+    if (!line.startsWith("a=candidate:")) return [line];
+    if (!isLanCandidate(line)) return [];
+    if (!mdnsOnly) return [line];
+    const fields = line.trim().split(/\s+/);
+    // Across egresses, publish only the browser-generated local name, never a private IP.
+    return fields[2]?.toLowerCase() === "udp" && /^[a-z0-9-]+\.local$/i.test(fields[4]) ? [fields.slice(0, 8).join(" ")] : [];
+  });
+  if (!lines.some(isLanCandidate)) throw new Error("浏览器没有提供可用的局域网连接。");
   return lines.join("\r\n");
 }
 
@@ -52,7 +63,7 @@ export async function decode(data: string, key: CryptoKey): Promise<Signal> {
   const clear = await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes.slice(0, 12) }, key, bytes.slice(12));
   const signal = JSON.parse(new TextDecoder().decode(clear)) as Signal;
   if (typeof signal.sdp !== "string" || (signal.type !== "offer" && signal.type !== "answer")) throw new Error("连接信令无效。");
-  return { ...signal, sdp: localSdp(signal.sdp) };
+  return signal;
 }
 
 function gatheringComplete(pc: RTCPeerConnection) {
@@ -78,7 +89,7 @@ export class LanPeer {
   private disposed = false;
   private timer?: ReturnType<typeof setTimeout>;
 
-  constructor(private readonly name: string, private readonly publish: (view: View) => void) {}
+  constructor(private readonly name: string, private readonly publish: (view: View) => void, private readonly mdnsOnly: boolean) {}
 
   private update(patch: Partial<View>) {
     this.view = { ...this.view, ...patch };
@@ -89,16 +100,16 @@ export class LanPeer {
     if (this.disposed) return;
     if (!signal) {
       const pc = this.openPeer();
-      this.attach(pc.createDataChannel("tablesend-r3"));
+      this.attach(pc.createDataChannel("tablesend-r4"));
       await pc.setLocalDescription(await pc.createOffer());
       await this.describe(pc, "offer", emit);
     } else if (signal.type === "offer" && !this.pc) {
       const pc = this.openPeer();
-      await pc.setRemoteDescription(signal);
+      await pc.setRemoteDescription({ ...signal, sdp: localSdp(signal.sdp, this.mdnsOnly) });
       await pc.setLocalDescription(await pc.createAnswer());
       await this.describe(pc, "answer", emit);
     } else if (signal.type === "answer" && this.pc?.signalingState === "have-local-offer") {
-      await this.pc.setRemoteDescription(signal);
+      await this.pc.setRemoteDescription({ ...signal, sdp: localSdp(signal.sdp, this.mdnsOnly) });
     }
   }
 
@@ -127,7 +138,7 @@ export class LanPeer {
 
   private async describe(pc: RTCPeerConnection, type: Signal["type"], emit: (signal: Signal) => Promise<void>) {
     await gatheringComplete(pc);
-    if (pc === this.pc && pc.localDescription) await emit({ type, sdp: localSdp(pc.localDescription.sdp) });
+    if (pc === this.pc && pc.localDescription) await emit({ type, sdp: localSdp(pc.localDescription.sdp, this.mdnsOnly) });
   }
 
   private attach(channel: RTCDataChannel) {
