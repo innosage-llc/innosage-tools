@@ -285,8 +285,8 @@ export default function LanShare() {
     if (list && followLatest.current) list.scrollTop = list.scrollHeight;
   }, [phase, entryCount]);
   return (
-    <section className={`mx-auto w-full text-zinc-900 ${phase === "chat" ? "flex h-[calc(100dvh-8rem)] min-h-80 max-w-2xl flex-col" : "max-w-xl py-4 sm:py-12"}`}>
-      <header className={`flex items-center justify-between gap-3 ${phase === "chat" ? "" : "justify-center"}`}>
+    <section className={`mx-auto w-full text-zinc-900 ${phase === "chat" ? "flex h-[calc(100dvh-8rem)] min-h-80 max-w-2xl flex-col" : "max-w-xl py-4 text-center sm:py-12"}`}>
+      <header className={`flex items-center gap-3 ${phase === "chat" ? "justify-between" : "justify-center"}`}>
         <h1 className="text-3xl font-semibold tracking-tight">同桌传</h1>
         {phase === "chat" && <button className={secondary} onClick={() => finish("已断开连接。", true)}>断开连接</button>}
       </header>
@@ -346,7 +346,7 @@ export default function LanShare() {
           </form>
         </>
       ) : (
-        <div className="mt-4 text-center">
+        <div className="mt-4">
           <p className="mb-6 text-sm text-zinc-600">两次扫码，开始直聊。</p>
           {scanning ? <Scanner onCode={scanCode} /> : (
             qr && <div className="mx-auto w-fit max-w-full rounded-3xl border border-zinc-200 bg-zinc-50 p-4"><Image unoptimized src={qr.url} width={qr.size} height={qr.size}
