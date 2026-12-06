@@ -16,6 +16,25 @@ export async function checkLanShare(origin, publicIce = false) {
     const [a, b] = pages;
     for (const page of pages) {
       await page.addInitScript(usePublicIce => {
+        Object.defineProperty(window, 'showSaveFilePicker', { configurable: true, writable: true, value: undefined });
+        window.__screenLock = { held: 0 };
+        Object.defineProperty(navigator, 'wakeLock', {
+          value: {
+            async request(type) {
+              if (type !== 'screen') throw new Error('Unexpected lock type');
+              const lock = new EventTarget();
+              lock.released = false;
+              lock.release = async () => {
+                if (lock.released) return;
+                lock.released = true;
+                window.__screenLock.held--;
+                lock.dispatchEvent(new Event('release'));
+              };
+              window.__screenLock.held++;
+              return lock;
+            },
+          },
+        });
         const Native = window.RTCPeerConnection;
         // Exercise the browser data channel without relying on CI egress or mDNS.
         window.__fixturePeers = [];
@@ -100,6 +119,7 @@ export async function checkLanShare(origin, publicIce = false) {
       }
     };
     await pair(true);
+    await Promise.all(pages.map(page => page.getByText('屏幕常亮', { exact: true }).waitFor()));
     for (const [from, to, text] of [[a, b, '你好\n👋'], [b, a, '收到，双向连接']]) {
       await from.getByLabel('消息', { exact: true }).fill(text);
       await button(from, '发送').click();
@@ -126,6 +146,68 @@ export async function checkLanShare(origin, publicIce = false) {
       assert.deepEqual(await readFile(await download.path()), bytes);
     }
 
+    await a.evaluate(() => {
+      window.__diskProof = { bytes: 0, firstWrite: 0, openedAt: 0, closed: false };
+      window.showSaveFilePicker = async () => {
+        await new Promise(resolve => { window.__chooseDestination = resolve; });
+        const root = await navigator.storage.getDirectory();
+        const handle = await root.getFileHandle('tablesend-e2e-disk.bin', { create: true });
+        const writer = await handle.createWritable();
+        window.__diskProof.openedAt = performance.now();
+        return {
+          createWritable: async () => ({
+            async write(block) {
+              if (!window.__diskProof.firstWrite) window.__diskProof.firstWrite = performance.now();
+              await writer.write(block);
+              window.__diskProof.bytes += block.byteLength;
+            },
+            async close() {
+              await writer.close();
+              window.__diskProof.closed = true;
+              window.__diskProof.elapsed = performance.now() - window.__diskProof.openedAt;
+            },
+            abort: () => writer.abort(),
+          }),
+        };
+      };
+    });
+    const largeBytes = 768 * 1024 + 67; // More than one receive window, including a partial final block.
+    await b.waitForSelector('input[aria-label="选择文件"]:enabled', { state: 'attached' });
+    await b.evaluate(size => {
+      const input = document.querySelector('input[aria-label="选择文件"]');
+      const contents = new Uint8Array(size).fill(0xfb);
+      const files = new DataTransfer();
+      files.items.add(new File([contents], 'disk.bin'));
+      input.files = files.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    }, largeBytes);
+    await button(a, '选择位置并接收').click();
+    await a.waitForFunction(() => typeof window.__chooseDestination === 'function');
+    await b.getByText(/等待接收确认/).waitFor();
+    assert.equal(await a.evaluate(() => window.__diskProof.bytes), 0, 'no bytes before selecting a location');
+    await a.evaluate(() => window.__chooseDestination());
+    await a.getByText(/MiB\/s|KiB\/s|B\/s/).first().waitFor();
+    try {
+      await a.getByText(/文件已接收并保存/).waitFor({ timeout: 55_000 });
+    } catch (error) {
+      console.error("Disk transfer snapshot:", await a.evaluate(() => window.__diskProof),
+        await a.getByRole('region', { name: '收到文件' }).allTextContents(),
+        await b.getByRole('region', { name: '发送文件' }).allTextContents());
+      throw error;
+    }
+    const disk = await a.evaluate(async () => {
+      const directory = await navigator.storage.getDirectory();
+      const handle = await directory.getFileHandle('tablesend-e2e-disk.bin');
+      const file = await handle.getFile();
+      await directory.removeEntry(handle.name);
+      window.showSaveFilePicker = undefined;
+      return { ...window.__diskProof, size: file.size };
+    });
+    assert.equal(disk.size, largeBytes);
+    assert.equal(disk.bytes, largeBytes);
+    assert.ok(disk.firstWrite >= disk.openedAt && disk.closed);
+    console.log(`PASS chose location before streaming ${largeBytes} bytes; committed after ${Math.round(disk.elapsed)}ms`);
+
     await b.evaluate(() => {
       const slice = File.prototype.slice;
       File.prototype.slice = function (...args) {
@@ -149,6 +231,7 @@ export async function checkLanShare(origin, publicIce = false) {
     for (const page of pages) {
       assert.equal(await page.getByRole('list', { name: '聊天记录' }).count(), 0);
       assert.equal(await page.getByRole('link', { name: '保存文件' }).count(), 0);
+      await page.waitForFunction(() => window.__screenLock.held === 0);
       await button(page, '开始配对').click();
       await page.getByRole('img', { name: '配对二维码' }).waitFor();
     }

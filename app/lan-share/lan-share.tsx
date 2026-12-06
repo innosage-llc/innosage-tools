@@ -3,8 +3,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import { PeerChat, type ChatView, type Transfer } from "./chat";
-import { iceServers, invitationLifetime, invitationQr, localSdp, readInvitation } from "./pairing";
+import { applyAnswer, iceServers, invitationLifetime, invitationQr, localSdp, readInvitation, selectedRoute } from "./pairing";
+import { canChooseDestination } from "./destination";
 import { readQrImage, Scanner } from "./scanner";
+import { useScreenAwake } from "./screen-awake";
 
 type Phase = "idle" | "offer" | "answer" | "connecting" | "chat";
 type Session = {
@@ -26,19 +28,58 @@ const filePhases = {
 };
 const connectionError = "无法建立直连。请检查网络后重新配对。";
 
+function byteUnits(bytes: number) {
+  if (bytes >= 1024 * 1024) return { scale: 1024 * 1024, unit: "MiB" };
+  if (bytes >= 1024) return { scale: 1024, unit: "KiB" };
+  return { scale: 1, unit: "B" };
+}
+
+function amount(bytes: number, scale: number) {
+  return (bytes / scale).toLocaleString(undefined, { maximumFractionDigits: scale === 1 ? 0 : 1 });
+}
+
+function TransferProgress({ file }: { file: Transfer }) {
+  const [now, setNow] = useState(0);
+  useEffect(() => {
+    const clock = setInterval(() => setNow(performance.now()), 500);
+    return () => clearInterval(clock);
+  }, []);
+  const { scale, unit } = byteUnits(file.size);
+  const totals = `${amount(file.bytes, scale)} / ${amount(file.size, scale)} ${unit}`;
+  const rate = now - (file.sampledAt ?? now) < 2000 ? file.rate ?? 0 : 0;
+  const speed = byteUnits(rate);
+  return (
+    <>
+      <p className="mt-1 text-sm tabular-nums text-zinc-600">
+        {totals} · {amount(rate, speed.scale)} {speed.unit}/s
+      </p>
+      <progress className="mt-2 w-full accent-teal-700" aria-label="文件传输进度" aria-valuetext={totals}
+        max={file.size || 1} value={file.bytes} />
+    </>
+  );
+}
+
 function FileTransfer({ file, mine, chat }: { file: Transfer; mine?: boolean; chat?: PeerChat }) {
   const active = file.phase === "sending" || file.phase === "receiving";
+  const size = byteUnits(file.size);
+  const canPick = canChooseDestination();
+  const phase = file.phase === "received" && !mine && !file.url ? "文件已接收并保存" : filePhases[file.phase];
   return (
     <section className="border-t border-zinc-200 py-3" aria-label={mine ? "发送文件" : "收到文件"}>
       <p className="break-all font-medium">{file.name}</p>
       <p className="mt-1 text-sm text-zinc-600" role="status">
-        {file.size.toLocaleString()} B · {filePhases[file.phase]}
+        {!active && `${amount(file.size, size.scale)} ${size.unit} · `}
+        {phase}
       </p>
-      {active && <progress className="mt-2 w-full accent-teal-700" aria-label="文件传输进度" max={file.size || 1} value={file.bytes} />}
+      {active && <TransferProgress file={file} />}
+      {file.phase === "offered" && !mine && !canPick &&
+        <p className="mt-1 text-sm text-zinc-600">文件先写入浏览器临时空间，接收完成后可保存。</p>}
       <div className="mt-2 flex flex-wrap gap-2 empty:hidden">
         {file.phase === "offered" && !mine && <>
-          <button className={primary} onClick={() => chat?.acceptFile(true)}>接收文件</button>
-          <button className={secondary} onClick={() => chat?.acceptFile(false)}>拒收</button>
+          <button className={primary} disabled={file.choosing} onClick={() => void chat?.acceptFile(true)}>
+            {file.choosing ? "正在打开保存位置…" : canPick ? "选择位置并接收" : "接收文件"}
+          </button>
+          <button className={secondary} onClick={() => void chat?.acceptFile(false)}>拒收</button>
         </>}
         {(active || (mine && file.phase === "offered")) && (
           <button className={secondary} onClick={() => chat?.cancelFile(mine ? "outgoing" : "incoming")}>取消传输</button>
@@ -68,6 +109,8 @@ export default function LanShare() {
   const [notice, setNotice] = useState("");
   const [view, setView] = useState(emptyChat);
   const [draft, setDraft] = useState("");
+  const [route, setRoute] = useState("");
+  const awake = useScreenAwake(phase === "chat");
   const session = useRef<Session | null>(null);
   const scanVersion = useRef(0);
 
@@ -81,6 +124,7 @@ export default function LanShare() {
     setScanning(false);
     setView(emptyChat);
     setDraft("");
+    setRoute("");
     setNotice(interrupted ? `${message} 文件传输已中断。` : message);
   }, []);
 
@@ -117,6 +161,11 @@ export default function LanShare() {
           setNotice("");
           current.chat = new PeerChat(channel, setView, () => finish("对方已断开连接。"));
           setPhase("chat");
+          const updateRoute = () => {
+            void selectedRoute(pc).then(path => { if (session.current === current) setRoute(path); }).catch(() => {});
+          };
+          pc.sctp?.transport.iceTransport.addEventListener("selectedcandidatepairchange", updateRoute, { signal: current.signal.signal });
+          updateRoute();
         };
         channel.onopen = connect;
         channel.onclose = () => { if (session.current === current) finish("连接已断开。"); };
@@ -174,7 +223,7 @@ export default function LanShare() {
         setPhase("connecting");
         clearTimeout(current.timer);
         current.timer = setTimeout(() => finish(connectionError), 22_000);
-        try { await current.pc.setRemoteDescription({ type: "answer", sdp: remote.sdp }); }
+        try { await applyAnswer(current.pc, remote.sdp, current.signal.signal); }
         catch { if (session.current === current) finish(connectionError); }
       }
     } catch (error) {
@@ -194,7 +243,11 @@ export default function LanShare() {
       {notice && <p className="mt-4 text-sm text-zinc-700" role="status">{notice}</p>}
       {phase === "chat" ? (
         <div className="mt-4 space-y-4">
-          <p role="status" className="text-sm font-medium text-teal-800">已连接</p>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+            <p role="status" className="font-medium text-teal-800">已连接</p>
+            {route && <span className="text-zinc-600">{route}</span>}
+            <span className="text-zinc-600">{awake ? "屏幕常亮" : "请保持网页在前台"}</span>
+          </div>
           <ul aria-label="聊天记录" className="max-h-[45vh] space-y-2 overflow-auto">
             {view.messages.map(message => (
               <li key={message.id} className={message.mine ? "text-right" : "text-left"}>

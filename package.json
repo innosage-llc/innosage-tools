@@ -1,6 +1,6 @@
 {
   "name": "innosage-tools",
-  "version": "0.1.21",
+  "version": "0.1.22",
   "type": "module",
   "private": true,
   "scripts": {
@@ -69,6 +69,7 @@
     "@ffmpeg/core": "0.12.6",
     "@ffmpeg/ffmpeg": "^0.12.15",
     "@ffmpeg/util": "^0.12.2",
+    "@noble/hashes": "2.4.0",
     "@tailwindcss/typography": "^0.5.19",
     "@types/react-syntax-highlighter": "^15.5.13",
     "fix-webm-duration": "^1.0.6",

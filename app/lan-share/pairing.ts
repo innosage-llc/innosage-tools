@@ -84,3 +84,44 @@ export async function localSdp(pc: RTCPeerConnection, type: Invitation["type"], 
   if (!sdp || !/^a=candidate:/m.test(sdp)) throw new Error("当前网络没有可用的连接地址。");
   return sdp;
 }
+
+export async function applyAnswer(pc: RTCPeerConnection, sdp: string, signal: AbortSignal) {
+  const lines = sdp.split(/\r?\n/);
+  const mapped = lines.filter(line => /^a=candidate:.*\btyp srflx\b/.test(line));
+  const hasHost = (description: string) => /^a=candidate:.*\btyp host\b/m.test(description);
+  if (!mapped.length || !hasHost(sdp) || !hasHost(pc.localDescription?.sdp ?? "")) {
+    await pc.setRemoteDescription({ type: "answer", sdp });
+    return;
+  }
+  // Give host candidates a brief head start while retaining the QR's mapped candidates for fallback.
+  const hostFirst = lines.filter(line => !mapped.includes(line) && line !== "a=end-of-candidates").join("\r\n");
+  await pc.setRemoteDescription({ type: "answer", sdp: hostFirst });
+  await new Promise<void>(resolve => {
+    const done = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, 1200);
+    signal.addEventListener("abort", done, { once: true });
+    if (signal.aborted) done();
+  });
+  if (signal.aborted || pc.iceConnectionState === "connected" || pc.iceConnectionState === "completed") return;
+  for (const line of mapped) {
+    if (signal.aborted) return;
+    await pc.addIceCandidate({ candidate: line.slice(2), sdpMLineIndex: 0 });
+  }
+}
+
+export async function selectedRoute(pc: RTCPeerConnection) {
+  const stats = await pc.getStats();
+  let pair: RTCIceCandidatePairStats | undefined;
+  stats.forEach(report => {
+    if (report.type === "transport") pair = stats.get(report.selectedCandidatePairId);
+  });
+  if (!pair) return "";
+  const endpoints = [stats.get(pair.localCandidateId)?.candidateType, stats.get(pair.remoteCandidateId)?.candidateType];
+  if (endpoints.every(type => type === "host")) return "本地地址直连";
+  if (endpoints.some(type => type === "srflx" || type === "prflx")) return "公网映射直连";
+  return "";
+}

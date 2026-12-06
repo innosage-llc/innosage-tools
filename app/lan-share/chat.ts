@@ -1,6 +1,14 @@
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
+import { discardDestination, openDestination, type Destination } from "./destination";
+
 export const fileLimit = 64 * 1024 * 1024;
 const chunkSize = 16 * 1024;
-const bufferedLimit = 256 * 1024;
+const bufferedLimit = 512 * 1024;
+const bufferedLow = 128 * 1024;
+const progressInterval = 300;
+const writeSize = 256 * 1024;
+const receiveWindow = 2 * writeSize;
 const idBytes = 36;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -14,8 +22,29 @@ function cleanName(name: string) {
 
 type Message = { id: string; text: string; mine: boolean; delivered: boolean };
 type FilePhase = "offered" | "sending" | "receiving" | "received" | "declined" | "cancelled" | "failed";
-export type Transfer = { id: string; name: string; size: number; phase: FilePhase; bytes: number; url?: string };
-type Incoming = { view: Transfer; digest: string; chunks: ArrayBuffer[]; checking?: boolean };
+export type Transfer = {
+  id: string; name: string; size: number; phase: FilePhase; bytes: number; url?: string;
+  rate?: number; sampledAt?: number; choosing?: boolean;
+};
+type Incoming = {
+  view: Transfer;
+  digest: string;
+  checksum: ReturnType<typeof sha256.create>;
+  queue: Promise<void>;
+  block: Uint8Array<ArrayBuffer>;
+  used: number;
+  arrived: number;
+  sampledBytes: number;
+  destination?: Destination;
+  checking?: boolean;
+};
+type Outgoing = {
+  file: File;
+  digest: string;
+  abort: AbortController;
+  confirmed: number;
+  resume?: () => void;
+};
 export type ChatView = {
   messages: Message[];
   incoming?: Transfer;
@@ -24,15 +53,51 @@ export type ChatView = {
   note: string;
 };
 
-async function digest(blob: Blob) {
-  const bytes = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
-  return Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, "0")).join("");
+async function digest(file: File, signal: AbortSignal) {
+  const checksum = sha256.create();
+  const reader = file.stream().getReader();
+  try {
+    for (;;) {
+      signal.throwIfAborted();
+      const { value, done } = await reader.read();
+      if (done) return bytesToHex(checksum.digest());
+      checksum.update(value);
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+}
+
+function discardIncoming(file?: Incoming) {
+  if (file?.view.url) URL.revokeObjectURL(file.view.url);
+  if (file?.destination) void discardDestination(file.destination);
+}
+
+function withProgress(transfer: Transfer, bytes: number, previousBytes: number, now: number): Transfer {
+  const elapsed = now - (transfer.sampledAt ?? now);
+  const rate = elapsed > 0 ? (bytes - previousBytes) * 1000 / elapsed : 0;
+  return { ...transfer, bytes, rate, sampledAt: now };
+}
+
+function waitForBuffer(channel: RTCDataChannel, signal: AbortSignal) {
+  return new Promise<void>(resolve => {
+    const done = () => {
+      channel.removeEventListener("bufferedamountlow", done);
+      channel.removeEventListener("close", done);
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    channel.addEventListener("bufferedamountlow", done);
+    channel.addEventListener("close", done);
+    signal.addEventListener("abort", done);
+    if (signal.aborted || channel.readyState !== "open" || channel.bufferedAmount <= bufferedLow) done();
+  });
 }
 
 export class PeerChat {
   private view: ChatView = { messages: [], note: "" };
   private incoming?: Incoming;
-  private outgoing?: { file: File; digest: string };
+  private outgoing?: Outgoing;
   private closed = false;
 
   constructor(
@@ -41,6 +106,7 @@ export class PeerChat {
     private readonly onDisconnect: () => void,
   ) {
     channel.binaryType = "arraybuffer";
+    channel.bufferedAmountLowThreshold = bufferedLow;
     channel.onmessage = ({ data }) => {
       if (this.closed) return;
       if (data instanceof ArrayBuffer) this.binary(data);
@@ -56,9 +122,9 @@ export class PeerChat {
     this.channel.onmessage = null;
     const interrupted = [this.view.incoming, this.view.outgoing].some(file =>
       file && ["offered", "receiving", "sending"].includes(file.phase));
-    if (this.incoming?.view.url) URL.revokeObjectURL(this.incoming.view.url);
+    discardIncoming(this.incoming);
     this.incoming = undefined;
-    this.outgoing = undefined;
+    this.stopOutgoing();
     this.view = { messages: [], note: "" };
     return interrupted;
   }
@@ -85,11 +151,11 @@ export class PeerChat {
   async offer(file: File) {
     if (this.closed || this.outgoing) return;
     if (file.size > fileLimit) { this.update({ note: "此版本每份文件最多 64 MiB。" }); return; }
-    const pending = { file, digest: "" };
+    const pending: Outgoing = { file, digest: "", abort: new AbortController(), confirmed: 0 };
     this.outgoing = pending;
     this.update({ preparing: true, note: "" });
     try {
-      pending.digest = await digest(file);
+      pending.digest = await digest(file, pending.abort.signal);
       if (this.outgoing !== pending) return;
       const transfer = { id: crypto.randomUUID(), name: cleanName(file.name), size: file.size };
       if (!this.send({ type: "offer", ...transfer, digest: pending.digest })) throw new Error("disconnected");
@@ -100,10 +166,35 @@ export class PeerChat {
     }
   }
 
-  acceptFile(accepted: boolean) {
+  async acceptFile(accepted: boolean) {
     const incoming = this.incoming;
     if (!incoming || incoming.view.phase !== "offered") return;
-    if (this.send({ type: "file-answer", id: incoming.view.id, accepted })) this.inPhase(accepted ? "receiving" : "declined");
+    if (!accepted) {
+      this.send({ type: "file-answer", id: incoming.view.id, accepted: false });
+      this.inPhase("declined");
+      return;
+    }
+    if (incoming.view.choosing) return;
+    incoming.view = { ...incoming.view, choosing: true };
+    this.update({ incoming: incoming.view, note: "" });
+    try {
+      const destination = await openDestination(incoming.view.name);
+      if (this.incoming !== incoming || incoming.view.phase !== "offered") {
+        void discardDestination(destination);
+        return;
+      }
+      incoming.destination = destination;
+      if (!this.send({ type: "file-answer", id: incoming.view.id, accepted: true, window: receiveWindow })) {
+        this.inPhase("failed");
+        return;
+      }
+      this.inPhase("receiving");
+    } catch (error) {
+      if (this.incoming !== incoming || incoming.view.phase !== "offered") return;
+      incoming.view = { ...incoming.view, choosing: false };
+      this.update({ incoming: incoming.view, note: error instanceof DOMException && error.name === "AbortError"
+        ? "已取消选择保存位置。" : "无法打开保存位置。请重试或换用支持文件写入的浏览器。" });
+    }
   }
 
   cancelFile(direction: "incoming" | "outgoing") {
@@ -115,15 +206,29 @@ export class PeerChat {
   }
 
   private inPhase(phase: FilePhase) {
-    if (!this.incoming) return;
-    this.incoming.view = { ...this.incoming.view, phase };
-    if (phase !== "receiving") this.incoming.chunks = [];
-    this.update({ incoming: this.incoming.view });
+    const file = this.incoming;
+    if (!file) return;
+    file.view = { ...file.view, phase, choosing: false,
+      sampledAt: phase === "receiving" ? performance.now() : file.view.sampledAt };
+    if (phase !== "receiving" && phase !== "received") discardIncoming(file);
+    this.update({ incoming: file.view });
+  }
+
+  private stopOutgoing() {
+    const pending = this.outgoing;
+    this.outgoing = undefined;
+    pending?.abort.abort();
+    pending?.resume?.();
   }
 
   private outPhase(phase: FilePhase) {
-    if (phase !== "sending") this.outgoing = undefined;
-    if (this.view.outgoing) this.update({ outgoing: { ...this.view.outgoing, phase } });
+    if (phase !== "sending") this.stopOutgoing();
+    const transfer = this.view.outgoing;
+    if (transfer) this.update({
+      outgoing: { ...transfer, phase,
+        bytes: phase === "received" ? transfer.size : transfer.bytes,
+        sampledAt: phase === "sending" ? performance.now() : transfer.sampledAt },
+    });
   }
 
   private control(input: unknown) {
@@ -149,14 +254,29 @@ export class PeerChat {
         this.send({ type: "file-answer", id: messageId, accepted: false });
         return;
       }
-      if (this.incoming?.view.url) URL.revokeObjectURL(this.incoming.view.url);
-      this.incoming = { digest: data.digest, chunks: [], view: { id: messageId, name: cleanName(data.name), size: data.size, bytes: 0, phase: "offered" } };
+      discardIncoming(this.incoming);
+      this.incoming = { digest: data.digest, checksum: sha256.create(), queue: Promise.resolve(),
+        block: new Uint8Array(writeSize), used: 0, arrived: 0, sampledBytes: 0,
+        view: { id: messageId, name: cleanName(data.name), size: data.size, bytes: 0, phase: "offered" } };
       this.update({ incoming: this.incoming.view });
     } else if (data.type === "file-answer" && transfer?.id === messageId && transfer.phase === "offered" && this.outgoing) {
-      if (data.accepted === true) void this.pump(transfer, this.outgoing);
+      if (data.accepted === true) {
+        const window = typeof data.window === "number" && Number.isSafeInteger(data.window) && data.window >= chunkSize ? data.window : Infinity;
+        void this.pump(transfer, this.outgoing, window);
+      }
       else this.outPhase("declined");
     } else if (data.type === "file-end" && this.incoming?.view.id === messageId) {
       void this.finish(this.incoming);
+    } else if (data.type === "file-progress" && transfer?.id === messageId && transfer.phase === "sending" &&
+      this.outgoing && typeof data.bytes === "number" && Number.isSafeInteger(data.bytes) &&
+      data.bytes > this.outgoing.confirmed && data.bytes <= transfer.size) {
+      const pending = this.outgoing;
+      pending.confirmed = data.bytes;
+      const now = performance.now();
+      if (data.bytes === transfer.size || now - (transfer.sampledAt ?? now) >= progressInterval) {
+        this.update({ outgoing: withProgress(transfer, data.bytes, transfer.bytes, now) });
+      }
+      pending.resume?.();
     } else if (data.type === "file-receipt" && transfer?.id === messageId && transfer.phase === "sending") {
       this.outPhase(data.ok === true ? "received" : "failed");
     } else if (data.type === "cancel") {
@@ -165,49 +285,91 @@ export class PeerChat {
     }
   }
 
+  private failIncoming(file: Incoming) {
+    if (this.incoming !== file || file.view.phase !== "receiving") return;
+    this.inPhase("failed");
+    this.send({ type: "cancel", id: file.view.id });
+  }
+
   private binary(chunk: ArrayBuffer) {
     const file = this.incoming;
-    if (!file || file.view.phase !== "receiving") return;
+    if (!file || file.view.phase !== "receiving" || file.checking) return;
     if (chunk.byteLength <= idBytes || decoder.decode(new Uint8Array(chunk, 0, idBytes)) !== file.view.id) return;
-    const payload = chunk.slice(idBytes);
-    const bytes = file.view.bytes + payload.byteLength;
-    if (payload.byteLength !== Math.min(chunkSize, file.view.size - file.view.bytes)) {
-      this.inPhase("failed");
-      this.send({ type: "file-receipt", id: file.view.id, ok: false });
+    const payload = new Uint8Array(chunk, idBytes);
+    if (payload.byteLength !== Math.min(chunkSize, file.view.size - file.arrived) ||
+      file.arrived + payload.byteLength - file.view.bytes > receiveWindow) {
+      this.failIncoming(file);
       return;
     }
-    file.chunks.push(payload);
-    file.view = { ...file.view, bytes };
-    if (bytes === file.view.size || bytes % bufferedLimit === 0) this.update({ incoming: file.view });
+    file.block.set(payload, file.used);
+    file.used += payload.byteLength;
+    file.arrived += payload.byteLength;
+    if (file.used === writeSize || file.arrived === file.view.size) this.flush(file);
+  }
+
+  private flush(file: Incoming) {
+    const destination = file.destination;
+    if (!destination) return;
+    const block = file.block.subarray(0, file.used);
+    file.block = new Uint8Array(writeSize);
+    file.used = 0;
+    file.queue = file.queue.then(async () => {
+      if (this.incoming !== file || file.view.phase !== "receiving") return;
+      await destination.writer.write(block);
+      if (this.incoming !== file || file.view.phase !== "receiving") return;
+      file.checksum.update(block);
+      const bytes = file.view.bytes + block.byteLength;
+      const now = performance.now();
+      if (bytes === file.view.size || now - (file.view.sampledAt ?? now) >= progressInterval) {
+        file.view = withProgress(file.view, bytes, file.sampledBytes, now);
+        file.sampledBytes = bytes;
+        this.update({ incoming: file.view });
+      } else file.view = { ...file.view, bytes };
+      this.send({ type: "file-progress", id: file.view.id, bytes });
+    }).catch(() => this.failIncoming(file));
   }
 
   private async finish(file: Incoming) {
-    if (file.view.phase !== "receiving" || file.checking) return;
+    const destination = file.destination;
+    if (!destination || file.view.phase !== "receiving" || file.checking) return;
     file.checking = true;
-    const blob = new Blob(file.chunks);
-    const ok = blob.size === file.view.size && await digest(blob).catch(() => "") === file.digest;
-    if (this.incoming !== file || file.view.phase !== "receiving") return;
-    file.view = { ...file.view, url: ok ? URL.createObjectURL(blob) : undefined };
-    this.inPhase(ok ? "received" : "failed");
-    this.send({ type: "file-receipt", id: file.view.id, ok });
+    try {
+      await file.queue;
+      if (this.incoming !== file || file.view.phase !== "receiving") return;
+      if (file.view.bytes !== file.view.size || bytesToHex(file.checksum.digest()) !== file.digest) {
+        this.failIncoming(file);
+        return;
+      }
+      await destination.writer.close();
+      const saved = await destination.temporary?.handle.getFile();
+      if (this.incoming !== file || file.view.phase !== "receiving") return;
+      file.view = { ...file.view, url: saved ? URL.createObjectURL(saved) : undefined };
+      this.inPhase("received");
+      this.send({ type: "file-receipt", id: file.view.id, ok: true });
+    } catch {
+      this.failIncoming(file);
+    }
   }
 
-  private async pump(transfer: Transfer, pending: NonNullable<PeerChat["outgoing"]>) {
+  private async pump(transfer: Transfer, pending: Outgoing, window: number) {
     const channel = this.channel;
     this.outPhase("sending");
     try {
+      const header = encoder.encode(transfer.id);
       for (let offset = 0; offset < pending.file.size; offset += chunkSize) {
-        while (channel.bufferedAmount > bufferedLimit && this.outgoing === pending && channel.readyState === "open") {
-          await new Promise(resolve => setTimeout(resolve, 20));
+        const end = Math.min(offset + chunkSize, transfer.size);
+        while (end > pending.confirmed + window && this.outgoing === pending && channel.readyState === "open") {
+          await new Promise<void>(resolve => { pending.resume = resolve; });
+          pending.resume = undefined;
         }
-        const chunk = await pending.file.slice(offset, offset + chunkSize).arrayBuffer();
+        if (channel.bufferedAmount > bufferedLimit) await waitForBuffer(channel, pending.abort.signal);
+        if (this.outgoing !== pending || channel.readyState !== "open") return;
+        const chunk = await pending.file.slice(offset, end).arrayBuffer();
         if (this.outgoing !== pending || channel.readyState !== "open") return;
         const frame = new Uint8Array(idBytes + chunk.byteLength);
-        frame.set(encoder.encode(transfer.id));
+        frame.set(header);
         frame.set(new Uint8Array(chunk), idBytes);
         channel.send(frame);
-        const bytes = offset + chunk.byteLength;
-        if (bytes === pending.file.size || bytes % bufferedLimit === 0) this.update({ outgoing: { ...transfer, phase: "sending", bytes } });
       }
       if (this.outgoing === pending && !this.send({ type: "file-end", id: transfer.id })) throw new Error("disconnected");
     } catch {
