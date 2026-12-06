@@ -287,7 +287,7 @@ export default function LanShare() {
   return (
     <section className={`mx-auto w-full text-zinc-900 ${phase === "chat" ? "flex h-[calc(100dvh-8rem)] min-h-80 max-w-2xl flex-col" : "max-w-xl py-4 text-center sm:py-12"}`}>
       <header className={`flex items-center gap-3 ${phase === "chat" ? "justify-between" : "justify-center"}`}>
-        <h1 className="text-3xl font-semibold tracking-tight">同桌传</h1>
+        <h1 className="text-3xl font-semibold tracking-tight">扫码互传</h1>
         {phase === "chat" && <button className={secondary} onClick={() => finish("已断开连接。", true)}>断开连接</button>}
       </header>
       {notice && <p className="mt-4 text-sm text-zinc-700" role="status">{notice}</p>}
@@ -361,7 +361,7 @@ export default function LanShare() {
             {phase === "idle" && <button className={primary} onClick={() => void start()}>开始配对</button>}
             {phase === "offer" && !scanning && <button className={primary} disabled={!qr} onClick={() => setScanning(true)}>扫码连接</button>}
             {scanning && <button className={secondary} onClick={() => setScanning(false)}>关闭相机</button>}
-            {qr && !scanning && <a className={secondary} href={qr.url} download="同桌传配对码.png">保存二维码</a>}
+            {qr && !scanning && <a className={secondary} href={qr.url} download="扫码互传配对码.png">保存二维码</a>}
             {phase === "offer" && <label className={`${secondary} cursor-pointer focus-within:outline-2 focus-within:outline-orange-700`}>
               导入二维码图片
               <input aria-label="导入二维码图片" className="sr-only" type="file" accept="image/*" disabled={!qr} onChange={async event => {

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import {
   ArrowRight,
+  ArrowLeftRight,
   FileText,
   Film,
   Maximize2,
@@ -50,6 +51,12 @@ export const metadata: Metadata = {
   },
 };
 
+const qrFileTransfer = {
+  name: "QR File Transfer · 扫码互传",
+  path: "/lan-share",
+  description: "Pair two devices with QR codes to exchange files, media, and messages directly in your browser.",
+} as const;
+
 const tools = [
   {
     name: "Visual Remix",
@@ -68,6 +75,7 @@ const tools = [
     description:
       "Turn any link into a phone-ready QR code locally in your browser.",
   },
+  qrFileTransfer,
   {
     name: "Markdown to PDF",
     path: "/markdown-to-pdf",
@@ -136,7 +144,7 @@ const faqs = [
   {
     question: "Which tasks can InnoSage DevTools handle?",
     answer:
-      "The collection covers editable image remakes, QR codes, Markdown-to-PDF conversion, audio splitting, image joining, SVG conversion, recording, meeting repair, video trimming, PNG frame extraction, and video-to-GIF conversion.",
+      "The collection covers editable image remakes, QR codes, direct file sharing, Markdown-to-PDF conversion, audio splitting, image joining, SVG conversion, recording, meeting repair, video trimming, PNG frame extraction, and video-to-GIF conversion.",
   },
 ] as const;
 
@@ -308,6 +316,19 @@ export default function ToolsIndexPage() {
                   size={16}
                   className="ml-2 group-hover:translate-x-1 transition-transform"
                 />
+              </div>
+            </div>
+          </Link>
+
+          <Link href={qrFileTransfer.path} className="group">
+            <div className="bg-white border border-zinc-200 rounded-2xl p-6 hover:shadow-md hover:border-zinc-300 transition-all h-full flex flex-col">
+              <div className="w-12 h-12 bg-orange-100 rounded-xl flex items-center justify-center mb-4 group-hover:scale-110 transition-transform">
+                <ArrowLeftRight className="text-orange-600" size={24} aria-hidden="true" />
+              </div>
+              <h3 className="text-xl font-bold text-zinc-900 mb-2">{qrFileTransfer.name}</h3>
+              <p className="text-zinc-500 mb-6 flex-1">{qrFileTransfer.description}</p>
+              <div className="flex items-center text-sm font-medium text-zinc-900 group-hover:text-orange-600 transition-colors">
+                Launch Tool <ArrowRight size={16} className="ml-2" aria-hidden="true" />
               </div>
             </div>
           </Link>

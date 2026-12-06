@@ -30,7 +30,7 @@ export async function invitationQr(invitation: Invitation) {
 
 export async function readInvitation(code: string): Promise<Invitation> {
   const match = code.length <= maxQrLength ? pattern.exec(code) : null;
-  if (!match) throw new Error("这不是同桌传的配对码。");
+  if (!match) throw new Error("这不是扫码互传的配对码。");
   const [, role, id, timestamp, packed] = match;
   const expires = Number(timestamp);
   if (expires < Date.now()) throw new Error("配对码已过期，请重新生成。");
