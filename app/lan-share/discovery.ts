@@ -10,6 +10,7 @@ type DiscoveryMessage = (Member & { kind: "join" }) | { kind: "ready"; id: strin
 const waiting = "正在发现附近设备。请让对方也点击「开始发现」。";
 const noPeers = "还没收到其他设备的发现请求。请让另一台设备也点击「开始发现」。";
 const notReachable = "发现候选设备，但无法直连。请检查局域网权限，或改用允许设备互访的 Wi-Fi。";
+const checking = "已收到设备的发现请求，正在检查局域网直连…";
 const available = "请选择要配对的设备。";
 const deviceId = /^[a-f0-9-]{36}$/;
 const encodedPublicKey = /^B[A-Za-z0-9+/]{86}=$/;
@@ -57,7 +58,7 @@ export class LanDiscovery {
       if (!message || !deviceId.test(message.id)) return;
       if (message.kind === "ready" && !this.self && Array.isArray(message.peers)) {
         this.self = message.id;
-        this.hint = setTimeout(() => { this.status = this.peers.size ? notReachable : noPeers; this.emit(); }, 16_000);
+        this.scheduleHint();
         for (const member of message.peers) this.add(member, keys.privateKey, true);
       } else if (message.kind === "join") {
         this.add(message, keys.privateKey, false);
@@ -93,6 +94,14 @@ export class LanDiscovery {
     this.publish({ devices, status: devices.length && !this.channelFailed ? available : this.status });
   }
 
+  private scheduleHint() {
+    clearTimeout(this.hint);
+    this.hint = setTimeout(() => {
+      this.status = this.peers.size ? notReachable : noPeers;
+      this.emit();
+    }, 16_000);
+  }
+
   private add(member: Member, privateKey: CryptoKey, initiator: boolean) {
     if (!deviceId.test(member?.id) || member.id === this.self || !encodedPublicKey.test(member.key) || this.peers.has(member.id)) return;
     const canonicalPair = [this.self, member.id].sort().join("/");
@@ -101,6 +110,9 @@ export class LanDiscovery {
     void key.catch(() => this.remove(member.id));
     const peer = new LanPeer(this.name, view => { this.views.set(member.id, view); this.emit(); }, member.sameEgress !== true);
     this.peers.set(member.id, { peer, key, queue: Promise.resolve() });
+    this.status = checking;
+    this.scheduleHint();
+    this.emit();
     if (initiator) this.queue(member.id);
   }
 
@@ -123,6 +135,7 @@ export class LanDiscovery {
     this.peers.get(id)?.peer.close();
     this.peers.delete(id);
     this.views.delete(id);
+    if (!this.peers.size && !this.channelFailed && !this.closed) this.status = noPeers;
     this.emit();
   }
 }
