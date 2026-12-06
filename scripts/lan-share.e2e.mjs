@@ -46,27 +46,40 @@ export async function checkLanShare(origin, publicIce = false) {
     const imageInput = (page, buffer) => page.getByLabel('导入二维码图片').setInputFiles({
       name: 'pairing.png', mimeType: 'image/png', buffer,
     });
-    const pair = async () => {
-      const offer = await qr(a, '配对二维码');
-      const { data, width, height } = PNG.sync.read(offer);
-      assert.match(jsQR(new Uint8ClampedArray(data), width, height)?.data ?? '', /^IS1\.o\./);
-      await b.evaluate(data => {
+    const feedCamera = async (page, png, front = false) => {
+      await page.evaluate(({ data, front }) => {
         navigator.mediaDevices.getUserMedia = async () => {
           const image = new Image();
           image.src = `data:image/png;base64,${data}`;
           await image.decode();
           const canvas = document.createElement('canvas');
-          canvas.width = image.width;
-          canvas.height = image.height;
+          canvas.width = front ? 1280 : image.width;
+          canvas.height = front ? 720 : image.height;
           const context = canvas.getContext('2d');
           const stream = canvas.captureStream(10);
+          const track = stream.getVideoTracks()[0];
+          const settings = track.getSettings.bind(track);
+          track.getSettings = () => ({ ...settings(), facingMode: front ? 'user' : 'environment' });
+          const fadeIn = Date.now() + (front ? 700 : 0);
           const timer = setInterval(() => {
             if (stream.getTracks().every(track => track.readyState === 'ended')) clearInterval(timer);
-            else context.drawImage(image, 0, 0);
+            else if (Date.now() >= fadeIn) {
+              context.setTransform(front ? -1 : 1, 0, 0, 1, front ? canvas.width : 0, 0);
+              context.fillStyle = '#666';
+              context.fillRect(0, 0, canvas.width, canvas.height);
+              const size = front ? 250 : image.width;
+              context.drawImage(image, (canvas.width - size) / 2, (canvas.height - size) / 2, size, size);
+            }
           }, 100);
           return stream;
         };
-      }, offer.toString('base64'));
+      }, { data: png.toString('base64'), front });
+    };
+    const pair = async (cameraResponse) => {
+      const offer = await qr(a, '配对二维码');
+      const { data, width, height } = PNG.sync.read(offer);
+      assert.match(jsQR(new Uint8ClampedArray(data), width, height)?.data ?? '', /^IS1\.o\./);
+      await feedCamera(b, offer);
       await button(b, '扫码连接').click();
       let response;
       try { response = await b.getByRole('img', { name: '回应二维码' }).screenshot({ timeout: 15_000 }); }
@@ -75,14 +88,18 @@ export async function checkLanShare(origin, publicIce = false) {
         throw error;
       }
       assert.equal(await b.getByLabel('消息', { exact: true }).count(), 0, 'Showing an answer QR does not establish a session');
-      await imageInput(a, response);
+      if (cameraResponse) {
+        await feedCamera(a, response, true);
+        await button(a, '扫码连接').click();
+        await a.locator('video[aria-label="扫码相机"][style*="scaleX(-1)"]').waitFor();
+      } else await imageInput(a, response);
       try { await Promise.all(pages.map(page => page.getByText('已连接', { exact: true }).waitFor({ timeout: 24_000 }))); }
       catch (error) {
         for (const page of pages) console.error('Pairing result:', await page.getByRole('status').allTextContents(), await page.evaluate(() => window.__fixturePeers));
         throw error;
       }
     };
-    await pair();
+    await pair(true);
     for (const [from, to, text] of [[a, b, '你好\n👋'], [b, a, '收到，双向连接']]) {
       await from.getByLabel('消息', { exact: true }).fill(text);
       await button(from, '发送').click();
@@ -91,9 +108,11 @@ export async function checkLanShare(origin, publicIce = false) {
     }
 
     const bytes = Buffer.alloc(70_001, 0xfb);
-    const select = (page, name) => page.getByLabel('选择文件').setInputFiles({
-      name, mimeType: 'application/octet-stream', buffer: bytes,
-    });
+    const select = async (page, name) => {
+      const input = page.getByLabel('选择文件').and(page.locator('input:enabled'));
+      await input.waitFor({ state: 'attached' });
+      await input.setInputFiles({ name, mimeType: 'application/octet-stream', buffer: bytes });
+    };
     await select(a, 'declined.bin');
     await button(b, '拒收').click();
     await a.getByText(/已拒收/).waitFor();
@@ -133,10 +152,10 @@ export async function checkLanShare(origin, publicIce = false) {
       await button(page, '开始配对').click();
       await page.getByRole('img', { name: '配对二维码' }).waitFor();
     }
-    await pair();
+    await pair(false);
     await button(a, '断开连接').click();
     await b.getByText('对方已断开连接。').waitFor();
-    console.log('PASS LAN Share two QR codes, bidirectional chat/files, consent and disconnect cleanup');
+    console.log('PASS LAN Share front-camera preview and reflected response QR, chat, files and disconnect');
   } finally {
     await browser.close();
   }

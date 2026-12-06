@@ -21,9 +21,11 @@ export async function invitationQr(invitation: Invitation) {
   if (code.length > maxQrLength) throw new Error("配对信息太长，请重新生成二维码。");
   const errorCorrectionLevel = "L";
   const modules = QRCode.create(code, { errorCorrectionLevel }).modules.size + 8;
-  const scale = Math.max(2, Math.floor(348 / modules));
+  const density = Math.min(window.devicePixelRatio || 1, 3);
+  const displayWidth = Math.min(400, window.innerWidth - 40);
+  const scale = Math.max(2, Math.floor(displayWidth * density / modules));
   const url = await QRCode.toDataURL(code, { errorCorrectionLevel, margin: 4, scale });
-  return { size: modules * scale, url };
+  return { size: Math.round(modules * scale / density), url };
 }
 
 export async function readInvitation(code: string): Promise<Invitation> {
