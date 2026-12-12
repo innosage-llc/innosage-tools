@@ -19,8 +19,8 @@ export default function SourcePage() {
         <ReleaseDetails />
         <section className="space-y-3 border-t border-zinc-200 pt-6" aria-labelledby="processing-heading">
           <h2 id="processing-heading" className="text-xl font-semibold">What stays on your device</h2>
-          <p className="text-zinc-700">Local tools process your text and files in your browser. The site loads app assets, including the bundled media processor when needed. Optional agent connections use the network when you choose to connect.</p>
-          <p className="text-zinc-700">Cloudflare serves the site and processes request data such as IP addresses, requested URLs and browser details for delivery and security. See the <a href="https://innosage.co/privacy" className="text-zinc-900 underline underline-offset-4">privacy policy</a> for details.</p>
+          <p className="text-zinc-700">Local tools process your text and files in your browser. The site loads app assets, including the bundled media processor when needed. Text to QR and SVG to Image can export PNGs after the page loads and you disconnect. File Transfer connects to another device when you start pairing. Optional agent features use the network when you connect.</p>
+          <p className="text-zinc-700">Tools pages run without usage analytics or session replay. Cloudflare serves the site and processes request data such as IP addresses, requested URLs and browser details for delivery and security. See the <a href="https://innosage.co/privacy" className="text-zinc-900 underline underline-offset-4">privacy policy</a> for details.</p>
         </section>
       </div>
     </ToolsLayout>

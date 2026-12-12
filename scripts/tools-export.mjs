@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const toolDocuments = [
-  'index', 'audio-splitter', 'image-joiner', 'markdown-to-pdf', 'meeting-fixer', 'qrcode',
+  'index', 'audio-splitter', 'image-joiner', 'lan-share', 'markdown-to-pdf', 'meeting-fixer', 'qrcode',
   'recorder', 'source', 'svg-to-image', 'url-to-qrcode', 'video-scissors', 'video-to-gif', 'visual-remix',
 ];
 

@@ -174,7 +174,7 @@ function AudioSplitterClient() {
           Audio Splitter
         </h1>
         <p className="text-lg text-zinc-600 mb-8 text-center">
-          Split large audio files into smaller chunks based on your target size. 100% private, runs entirely in your browser.
+          Split audio by target size in your browser. The first split loads the media processor from this site. Your audio stays on your device.
         </p>
 
         <div className="bg-white border border-zinc-200 rounded-2xl p-6 shadow-sm space-y-8">

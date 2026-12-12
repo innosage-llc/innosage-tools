@@ -6,6 +6,10 @@ InnoSage DevTools is a free, open-source collection of browser utilities for QR 
 
 | Tool | What it does |
 | --- | --- |
+| Text to QR Code | Encodes ordinary text in a scannable PNG. |
+| QR File Transfer | Pairs two browsers for direct messages and file transfer. |
+| Video Scissors | Cuts MP4 video and exports still frames. |
+| Visual Remix | Edits scenes locally and supports optional agent workflows. |
 | URL to QR Code | Turns a link into a phone-ready QR code in the browser. |
 | Markdown to PDF | Converts Markdown into a clean, print-ready PDF. |
 | Audio Splitter | Splits large audio files into smaller chunks by target size. |
@@ -17,7 +21,11 @@ InnoSage DevTools is a free, open-source collection of browser utilities for QR 
 
 ## Are InnoSage DevTools private?
 
-Local tools process files in your browser. The [Source & release page](https://innosage.co/tools/source) describes release verification and which network activity is outside the tool code. Some media tools need their bundled browser runtime before they can work without a connection.
+Local tools process files in your browser. The [Source & release page](https://innosage.co/tools/source) describes release verification and which network activity is outside the tool code. Text and URL QR codes contain the original information. Anyone who scans one can read it. Use a password manager for passwords, recovery codes and API keys.
+
+Keep the loaded tab open for offline use. QR generation, joining images, SVG conversion and Markdown preview work after loading. Media processing can fetch additional code from this site when you begin. File Transfer starts network discovery through Google STUN after you choose to pair. The other device receives messages and file offers directly. Optional agent workflows may share content you approve.
+
+Tools routes exclude product analytics and session replay. Cloudflare processes requests for delivery and security. The [company privacy policy](https://innosage.co/privacy) covers the wider site and its services. See the [per-tool verification report](https://github.com/innosage-llc/innosage-tools/issues/158) for the tested release and limits.
 
 ## How do I run the collection locally?
 

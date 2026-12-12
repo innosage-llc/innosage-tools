@@ -51,8 +51,8 @@ assert.ok(
 );
 assert.equal(collectionPage.url, canonicalUrl);
 assert.equal(collectionPage.mainEntity?.["@type"], "ItemList");
-assert.equal(collectionPage.mainEntity?.numberOfItems, 11);
-assert.equal(collectionPage.mainEntity?.itemListElement?.length, 11);
+assert.equal(collectionPage.mainEntity?.numberOfItems, 12);
+assert.equal(collectionPage.mainEntity?.itemListElement?.length, 12);
 assert.ok(
   collectionPage.mainEntity.itemListElement.some(
     (entry) => entry.item.url === `${canonicalUrl}/visual-remix`,
@@ -89,7 +89,7 @@ assert.equal(
 );
 assert.equal(
   html.match(/<h3(?:\s|>)/g)?.length,
-  11,
+  12,
   "Each listed tool must use an H3 heading under the collection section.",
 );
 
@@ -139,3 +139,12 @@ assert.ok(collectionPage.mainEntity.itemListElement.some(
   (entry) => entry.item.url === `${canonicalUrl}/qrcode`,
 ));
 console.log("Text to QR Code discovery and privacy metadata verified.");
+
+const transfer = await readFile(resolve("out/lan-share.html"), "utf8");
+assert.match(transfer, /<h1[^>]*>扫码互传<\/h1>/);
+assert.match(html, /href="\/tools\/lan-share"/);
+assert.ok(collectionPage.mainEntity.itemListElement.some(
+  (entry) => entry.item.name === "QR File Transfer · 扫码互传" &&
+    entry.item.url === `${canonicalUrl}/lan-share`,
+));
+console.log("QR File Transfer discovery and page name verified.");
