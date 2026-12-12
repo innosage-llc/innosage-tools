@@ -5,6 +5,7 @@ import { extname, resolve, sep } from 'node:path';
 import { chromium } from 'playwright';
 import jsQR from 'jsqr';
 import pngjs from 'pngjs';
+import { checkLanShare } from './lan-share.e2e.mjs';
 import { toolDocuments } from './tools-export.mjs';
 
 const fixture = 'InnoSage sample 4291';
@@ -83,18 +84,42 @@ async function checkTool(browser, origin, document) {
     assert.match(html, /http-equiv="Content-Security-Policy"/i, `${document} has an exported policy`);
     assert.doesNotMatch(html, analytics, `Analytics markup in ${path}`);
 
-    if (document === 'qrcode') {
+    if (document === 'lan-share') {
+      await page.getByRole('button', { name: '开始配对', exact: true }).waitFor();
+      await page.getByText(/Google.*STUN/).waitFor();
+      assert.equal(await page.getByRole('img', { name: '配对二维码' }).count(), 0);
+    }
+    if (document === 'qrcode' || document === 'url-to-qrcode') {
+      const isUrl = document === 'url-to-qrcode';
+      const value = isUrl ? 'https://example.invalid/sample-4291' : fixture;
       await context.setOffline(true);
-      await page.getByRole('textbox', { name: 'Text to share' }).fill(fixture);
+      await page.getByRole('textbox', { name: isUrl ? 'Link to share' : 'Text to share' }).fill(value);
       const { data, width, height } = pngjs.PNG.sync.read(await download(page, 'Download PNG'));
-      assert.equal(jsQR(new Uint8ClampedArray(data), width, height)?.data, fixture);
+      assert.equal(jsQR(new Uint8ClampedArray(data), width, height)?.data, value);
+      await context.setOffline(false);
+    }
+    if (document === 'image-joiner') {
+      const image = new pngjs.PNG({ width: 24, height: 32 });
+      image.data.fill(255);
+      await context.setOffline(true);
+      const inputs = page.locator('input[type=file]');
+      await inputs.nth(1).waitFor({ state: 'attached' });
+      for (const input of (await inputs.all()).reverse()) {
+        await input.setInputFiles({ name: fixture + '.png', mimeType: 'image/png', buffer: pngjs.PNG.sync.write(image) });
+      }
+      await page.getByRole('img', { name: 'Viewport Content' }).nth(1).waitFor();
+      await page.locator('button:enabled').filter({ hasText: 'Download Joined Image' }).waitFor();
+      const jpeg = await download(page, 'Download Joined Image');
+      assert.deepEqual([...jpeg.subarray(0, 3)], [255, 216, 255]);
       await context.setOffline(false);
     }
     if (document === 'markdown-to-pdf') {
+      await context.setOffline(true);
       await page.locator('textarea').fill(`# ${fixture}\n\n![Sample](https://example.invalid/sample.png)`);
       await page.getByRole('heading', { name: fixture }).waitFor();
       await page.getByText('[Linked image omitted: Sample]', { exact: true }).waitFor();
       assert.equal(await page.getByRole('img', { name: 'Sample' }).count(), 0);
+      await context.setOffline(false);
     }
     if (document === 'svg-to-image') {
       await context.setOffline(true);
@@ -148,6 +173,9 @@ if (suppliedOrigin && suppliedOrigin !== stagingHost && !/^https:\/\/[a-z0-9-]+\
 const local = suppliedOrigin ? null : await localExport();
 const origin = suppliedOrigin ?? local.origin;
 try {
+  if (local && (process.env.CI || process.env.LAN_SHARE_E2E)) {
+    await checkLanShare(origin.replace('tools.localhost', '127.0.0.1'), process.env.LAN_SHARE_E2E === 'stun');
+  }
   const channel = process.env.TOOLS_TEST_CHROME_CHANNEL;
   const browser = await chromium.launch({
     ...(channel ? { channel } : {}),

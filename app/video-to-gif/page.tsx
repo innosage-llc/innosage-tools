@@ -144,7 +144,7 @@ function VideoToGifClient() {
           Video to GIF Converter
         </h1>
         <p className="text-lg text-zinc-600 mb-8 text-center">
-          Convert videos to optimized GIFs instantly in your browser. No server uploads, total privacy.
+          Convert a video to a GIF in your browser. The first conversion loads the media processor from this site. Your video stays on your device.
         </p>
 
         <div className="bg-white border border-zinc-200 rounded-2xl p-6 shadow-sm space-y-8">

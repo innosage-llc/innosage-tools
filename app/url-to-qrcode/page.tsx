@@ -74,7 +74,7 @@ export default function UrlToQrcodePage() {
   return (
     <QrToolLayout
       title="URL to QR Code"
-      description="Send a link to your phone in seconds. Your URL never leaves this browser."
+      description="Create a QR code for a link in your browser."
       label="Link to share"
       inputId="url"
       input={<input id="url" type="url" inputMode="url" autoComplete="off" value={input}

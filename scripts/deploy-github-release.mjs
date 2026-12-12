@@ -106,7 +106,8 @@ export function createReleasePublisher(run, request = fetch) {
             '', `- Source commit: \`${sourceRevision}\``, `- Build SHA-256: \`${receipt.buildHash}\``,
             `- Signed asset manifest SHA-256: \`${receipt.assetManifestSha256}\``,
             `- [Deployed release record](${url}/tools/release.json)`,
-            `- [GitHub artifact attestation](https://github.com/${REPO}/attestations/sha256:${receipt.assetManifestSha256})`, '',
+            `- [GitHub artifact attestation (JSON)](https://api.github.com/repos/${REPO}/attestations/sha256:${receipt.assetManifestSha256})`,
+            `- [Verify this build](https://github.com/${REPO}/blob/${sourceRevision}/docs/runbooks/tools-deployment.md#verify-the-build)`, '',
           ].join('\n'));
           gh('release', 'create', tag, '--verify-tag', '--draft', '--latest=false',
             ...(prerelease ? ['--prerelease'] : []),
