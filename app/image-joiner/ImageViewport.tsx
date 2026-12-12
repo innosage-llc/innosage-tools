@@ -1,4 +1,4 @@
-import React, { useRef, useState, useCallback, useEffect } from 'react';
+import React, { useRef, useState, useCallback } from 'react';
 import { TransformWrapper, TransformComponent, ReactZoomPanPinchRef } from 'react-zoom-pan-pinch';
 import { ViewportState } from './CanvasRenderer';
 import { ImagePlus } from 'lucide-react';
@@ -15,22 +15,14 @@ export const ImageViewport: React.FC<ImageViewportProps> = ({
   viewportHeight,
 }) => {
   const [imageSrc, setImageSrc] = useState<string | null>(null);
-  const [imageElement, setImageElement] = useState<HTMLImageElement | null>(null);
+  const loadedImage = useRef<HTMLImageElement | null>(null);
   const transformComponentRef = useRef<ReactZoomPanPinchRef>(null);
 
-  // Default state to pass up when no image
-  const defaultState: ViewportState = {
-    image: null,
-    scale: 1,
-    positionX: 0,
-    positionY: 0,
-    imageWidth: 0,
-    imageHeight: 0,
-  };
-
-  // Keep track of the current image state
+  // The transform library can retain the initial callback while centering.
+  // Read the decoded image at event time so a late transform cannot clear it.
   const reportState = useCallback(
     (scale: number, positionX: number, positionY: number) => {
+      const imageElement = loadedImage.current;
       onStateChange({
         image: imageElement,
         scale,
@@ -40,19 +32,8 @@ export const ImageViewport: React.FC<ImageViewportProps> = ({
         imageHeight: imageElement?.naturalHeight || 0,
       });
     },
-    [imageElement, onStateChange]
+    [onStateChange]
   );
-
-  // Report initial state on mount or image load
-  useEffect(() => {
-    if (imageElement && transformComponentRef.current?.state) {
-      const { scale, positionX, positionY } = transformComponentRef.current.state;
-      reportState(scale, positionX, positionY);
-    } else {
-      onStateChange(defaultState);
-    }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [imageElement, onStateChange]);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -77,26 +58,19 @@ export const ImageViewport: React.FC<ImageViewportProps> = ({
     const reader = new FileReader();
     reader.onload = (e) => {
       const src = e.target?.result as string;
+      if (src === imageSrc) return;
+      loadedImage.current = null;
+      reportState(1, 0, 0);
       setImageSrc(src);
     };
     reader.readAsDataURL(file);
   };
 
   const handleImageLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
-    const img = e.currentTarget;
-    setImageElement(img);
+    loadedImage.current = e.currentTarget;
+    const state = transformComponentRef.current?.state;
+    reportState(state?.scale ?? 1, state?.positionX ?? 0, state?.positionY ?? 0);
   };
-
-  // Backup for onLoad if it's flaky in some environments
-  useEffect(() => {
-    if (imageSrc && !imageElement) {
-        const img = new Image();
-        img.onload = () => {
-            setImageElement(img);
-        };
-        img.src = imageSrc;
-    }
-  }, [imageSrc, imageElement]);
 
   const handleTransform = (ref: ReactZoomPanPinchRef) => {
     if (!ref.state) return;

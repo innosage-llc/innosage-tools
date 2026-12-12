@@ -107,6 +107,8 @@ async function checkTool(browser, origin, document) {
       for (const input of (await inputs.all()).reverse()) {
         await input.setInputFiles({ name: fixture + '.png', mimeType: 'image/png', buffer: pngjs.PNG.sync.write(image) });
       }
+      await page.getByRole('img', { name: 'Viewport Content' }).nth(1).waitFor();
+      await page.locator('button:enabled').filter({ hasText: 'Download Joined Image' }).waitFor();
       const jpeg = await download(page, 'Download Joined Image');
       assert.deepEqual([...jpeg.subarray(0, 3)], [255, 216, 255]);
       await context.setOffline(false);
