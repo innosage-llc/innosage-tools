@@ -7,7 +7,6 @@ const ORIGINS = new Set(['https://staging.innosage-tools.pages.dev', 'https://to
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const limit = 12_000;
 const cap = 8;
-const label = p => '设备 ' + p.id.slice(0, 6).toUpperCase();
 const is = (o, ...keys) => o && typeof o === 'object' && !Array.isArray(o) && Object.keys(o).length === keys.length && keys.every(k => Object.hasOwn(o, k));
 
 function decode(text, min, max) {
@@ -42,7 +41,7 @@ function readRequest(req) {
   });
 }
 
-export function createRoom({ sameSubnet, validateSdp, refused = () => {}, note = () => {}, life = 1_800_000 } = {}) {
+export function createRoom({ sameSubnet, validateSdp, refused = () => {}, life = 1_800_000 } = {}) {
   const room = createECDH('prime256v1');
   const publicKey = room.generateKeys();
   const start = performance.now();
@@ -83,8 +82,8 @@ export function createRoom({ sameSubnet, validateSdp, refused = () => {}, note =
   };
 
   function handle(p, msg) {
-    if (!ready(p) && p.state === 'ended') return { t: 'end' };
-    if (is(msg, 't') && msg.t === 'poll') return p.events.shift() ?? { t: ready(p) ? 'pong' : 'wait' };
+    if (p.state === 'ended') return { t: 'end' };
+    if (is(msg, 't') && msg.t === 'poll') return p.events.shift() ?? { t: 'pong' };
     if (is(msg, 't') && msg.t === 'leave') { drop(p); return { t: 'end' }; }
     if (!ready(p) || !is(msg, 't', 'id', 'key', 'sdp') || !uuid.test(msg.id) || !uuid.test(msg.key) || (!validateSdp || !validateSdp(msg.sdp))) throw Error('signal');
     const pair = pairs.get(msg.key);
@@ -99,15 +98,10 @@ export function createRoom({ sameSubnet, validateSdp, refused = () => {}, note =
     return { t: 'pong' };
   }
 
-  function decision(action, alias) {
-    sweep();
-    if (!/^[0-9A-F]{6}$/.test(alias) || !['allow', 'deny', 'remove'].includes(action)) return false;
-    const selected = [...members.values()].filter(p => label(p) === '设备 ' + alias);
-    if (selected.length !== 1) return false;
-    const [p] = selected;
-    if (action === 'remove' && ready(p)) { drop(p); return true; }
-    if (p.state !== 'pending') return false;
-    if (action === 'deny') { drop(p); return true; }
+  function admit(p) {
+    // Only called after an eligible request proves possession of its ephemeral
+    // session key and explicitly applies. This is room membership, not consent
+    // to a file transfer.
     p.state = 'approved';
     push(p, { t: 'approved' });
     for (const other of members.values()) {
@@ -118,7 +112,6 @@ export function createRoom({ sameSubnet, validateSdp, refused = () => {}, note =
       push(p, { t: 'pair', caller: true, id: other.id, key });
       push(other, { t: 'pair', caller: false, id: p.id, key });
     }
-    return true;
   }
 
   let budget = 0;
@@ -148,7 +141,7 @@ export function createRoom({ sameSubnet, validateSdp, refused = () => {}, note =
       return reply(200);
     }
     if (req.method !== verb) return reply(405);
-    if (verb === 'GET') return reply(200, { v: 1, key: publicKey.toString('base64url') });
+    if (verb === 'GET') return reply(200, { v: 1, key: publicKey.toString('base64url'), admission: 'auto' });
     if (req.headers['content-type'] !== 'application/json' ||
         (req.headers['content-length'] && Number(req.headers['content-length']) > limit)) return reply(415);
     try {
@@ -178,18 +171,17 @@ export function createRoom({ sameSubnet, validateSdp, refused = () => {}, note =
       let response;
       if (member.state === 'new') {
         if (!is(msg,'t') || msg.t !== 'apply') return reply(403);
-        member.state = 'pending';
         members.set(wire.key, member);
         used.add(wire.key);
-        note(label(member));
+        admit(member);
         response = { t: 'ready', id: member.id, until };
       } else response = handle(member, msg);
       member.next++;
-      member.last = performance.now();
+      if (ready(member)) member.last = performance.now();
       const cipher = createCipheriv('aes-256-gcm', member.resKey, iv);
       const data = Buffer.concat([cipher.update(JSON.stringify(response)), cipher.final(), cipher.getAuthTag()]);
       reply(200,{ seq: wire.seq, data: data.toString('base64url') });
-      // Keep the used session key through its short expiry to prevent seq 0 replay.
+      // Keep the used session key until room shutdown to prevent seq 0 replay.
     } catch {
       refused();
       if (!res.destroyed && !res.headersSent) reply(400);
@@ -200,8 +192,7 @@ export function createRoom({ sameSubnet, validateSdp, refused = () => {}, note =
   server.maxRequestsPerSocket = 16;
   server.on('clientError', (_error, socket) => socket.destroy());
   return {
-    publicKey, server, decision, sweep,
-    status: () => [...members.values()].map(p => ({ label: label(p), state: p.state })),
+    publicKey, server, sweep,
     close() {
       closed = true;
       pairs.clear();

@@ -1,47 +1,52 @@
-# SideSend — LAN script staging pilot
+# SideSend — LAN host staging pilot
 
-The default v0.2.0 host is a foreground script, independent of the legacy Worker.
-Open the canonical staging SideSend page on desktop, download the appropriately
-labeled Mac or Windows archive, and review/extract it. The script requires an
-existing Node.js 22+ installation (manual official installer only; no bootstrapping).
-Choose one trusted RFC1918 IPv4 interface when prompted. In the extracted directory
-run `sh start-mac.command` on macOS, or run `start-windows.cmd` in Windows. It starts
-one 30 min room and does not change system security settings.
+## Candidate v0.3.0: single-file launcher and click-to-join
 
-Guests open the same hosted page (no install, QR, IP address, or room code entry)
-and click 查找本地房间. That makes one permission-gated GET to the known
-`sidesend.local:48862` hostname; the host advertises a single A record via mDNS,
-not a browser DNS-SD enumeration or subnet scan. Confirm all four fingerprint
-groups shown in the host terminal against the guest web page. A mismatch is a
-stop, not a retry with a weaker path. After the guest applies, the terminal shows
-their random 6-character alias. Verify it in person and type `allow ABCDEF`.
-The other guest follows the same flow; the host may open the hosted page as a
-guest but does not itself transfer files from the terminal. When direct links
-are verified, each receiver explicitly accepts before saving the file. Type
-`quit` to close. No file relay, cloud fallback, TCP/TURN, system service or
-firewall changes. A per-room fingerprint anchors P-256/HKDF/directional AES-GCM
-control messages on the local HTTP connection; bare mDNS and a valid CORS
-Origin are not identity proofs. Use only trusted LANs. Scope is staged,
-one-room IPv4 trial, no guest Wi-Fi isolation; Windows and mobile must be
-verified separately.
+Laboratory builds are not an acceptance receipt. The known v0.2.0 staging
+deployment uses an archive, terminal interface selection and individual host
+approval; its launch instructions do not apply to the v0.3.0 candidate.
 
-- `node --test scripts/sidesend-lan.test.mjs scripts/sidesend-mdns.test.mjs`: HTTP
-  allowlists and WebCrypto transcript; mDNS exact target, packet bounds,
-  conflict and rate limits.
-- `node scripts/sidesend-lan-ui.mjs` on a built export, or pass the exact stable
-  staging URL to exercise hosted OS selection and versioned downloads. This
-  fixture intentionally aborts the one local discovery request to verify
-  unavailable-host UX, with no leaked room/peer information.
-- Establish real stock browser host reachability and click-time Local Network
-  Access on the same trusted LAN, then require a genuine approved guest–guest
-  file transfer and matching digest before calling it ready. Safari may block
-  hosted HTTPS-to-local HTTP despite resolving the hostname. Neither a direct
-  DNS/curl probe nor synthetic Chrome networking proves the phone browser path.
-- Browser diagnostics distinguish no local service/permission (D1), encrypted
-  session lost (D2), and local ICE unavailable or rejected (D3/D4). The old
-  extension below has different early-stage meanings for D2/D5.
-- Do not renew the legacy Cloudflare Worker or add public DNS, certificate
-  bypasses, remote pair routing, or cloud data relays for this pilot.
+The v0.3.0 candidate emits two individual attachment downloads: the Windows
+`sidesend-host-0.3.0.cmd` and the macOS `sidesend-host-0.3.0.command`. They
+contain the reviewed local room source, do not extract/install anything, and
+require an existing Node.js 22+ installation in a standard location. Mac
+Chrome saved the fixture attachment without execute bits (0644) and with
+quarantine, so stock Finder double-click is **not verified and expected to fail**; do not
+request bypasses. Windows Explorer and SmartScreen behavior is **unverified**.
+Neither direct-download launcher should be represented as production-ready.
+
+Once launched in the foreground, the script selects the only eligible private
+IPv4 interface, or fails closed if zero or several are eligible. It opens one
+30-minute room without additional input. Ctrl+C or close the window to stop it.
+Run it only on a trusted LAN; other compatible browsers on the selected subnet
+can join. The script does not verify a visitor's identity or handle file bytes.
+
+Guests click 「加入本地房间」 on the hosted test page. Discovery makes only one
+permission-gated GET to the fixed `sidesend.local:48862` hostname (one IPv4 A
+record via mDNS; no DNS-SD enumeration, scanning, network settings change, QR,
+or room code). If it succeeds, the same click continues encrypted admission
+without a fingerprint or host approval. Fresh P-256/HKDF/directional AES-GCM
+protects room control messages from passive observers; it doesn't detect an
+active LAN impostor. Verify the intended recipient in person and send only
+synthetic/non-sensitive files during this trial.
+
+Use the narrowly scoped HTTP paths and exact staging origins. No cloud signal
+fallback for this flow, public DNS record, TURN, or file relay. Existing direct
+route proof and explicit receiving consent still apply. Filenames and file
+bytes never precede this consent. D1 may be browser permission, DNS, route, or
+local service failure; the timer supports native permission waits but a missing
+permission prompt does not prove the phone can reach the host.
+
+- `node --test scripts/sidesend-lan-launch.test.mjs scripts/sidesend-lan.test.mjs scripts/sidesend-mdns.test.mjs`:
+  ambiguity, allowlists, encrypted admission/isolated pairs, expiry, and mDNS.
+- `node scripts/sidesend-lan-ui.mjs` on a freshly built export: OS presentation,
+  fixture-based admission, cancellation, stale host and denied/missing-host behavior.
+  Fake network handling is used for the permission-wait and encrypted browser
+  transcript. Do not describe these as Android or Safari hardware results.
+- Acceptance still requires untampered direct downloads, standard launch on
+  each promised OS, stock same-LAN browser discovery, and verified two-device
+  file transfer after receiver consent. Do not extend the legacy match service
+  or add unrelated infrastructure to improve these checks.
 
 ## Legacy Chrome extension diagnostic (optional)
 

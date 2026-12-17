@@ -3,9 +3,20 @@ import type { GuestState } from "./guest-session";
 
 const base = "http://sidesend.local:48862/v1/";
 const origins = new Set(["https://staging.innosage-tools.pages.dev", "https://tools-staging.innosage.co"]);
-const badNetwork = "无法访问本地房主（D1）。请确认房主脚本仍在运行、设备连接同一可信 Wi-Fi，并在浏览器允许本站访问本地网络。不会自动切换到云端匹配。";
-const protocolError = "本地会话无法验证或已中断（D2）。请重新查找并再次核对终端指纹。";
-const endNotice = "房主未允许加入，或房间已关闭。请与房主确认后重试。";
+const badNetwork = "未收到可验证的本地房主回应（D1）。请确认房主脚本仍在运行，设备连的是同一个可信 Wi-Fi。若浏览器弹出本站的本地网络权限提示，请先回应再重试。不会改用云端匹配。";
+const permittedNetwork = "本站已获浏览器本地网络权限，但未收到可验证的房主回应（D1）。请确认房主电脑与访客连的是同一个可信 Wi-Fi，且房间已打开。访客 Wi-Fi、设备隔离或 VPN 可能挡住发现。不会改用云端匹配。";
+const deniedNetwork = "浏览器拒绝了本站的本地网络访问（D1）。只有信任此网络和本站时，才在本站的站点权限中允许后重试。不会改用云端匹配。";
+const pendingNetwork = "等待本地房主回应超时（D1）。如果浏览器还在问是否允许本站访问本地网络，请先回应，再重新查找。不会改用云端匹配。";
+
+export async function localNetworkPermission(): Promise<PermissionStatus | null> {
+  try {
+    // Feature-test Chrome's granular permission. Do not query the combined
+    // legacy alias: some Chrome releases cannot safely handle that descriptor.
+    return await navigator.permissions.query({ name: "local-network" as PermissionName });
+  } catch { return null; }
+}
+const protocolError = "本地会话无法验证或已中断（D2）。请确认房主脚本是 v0.3.0，再重新加入。";
+const endNotice = "本地房间已关闭或不可加入。请与房主确认后重试。";
 const expired = "房间或连接已到期，请房主确认房间仍开放，再重新查找。";
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -44,7 +55,7 @@ async function readJSON(path: "hello" | "session", request: RequestInit, signal:
   check(origins.has(location.origin) && isSecureContext);
   const options: RequestInit & { targetAddressSpace: "local" } = {
     ...request, targetAddressSpace: "local", mode: "cors", cache: "no-store", credentials: "omit",
-    redirect: "error", referrerPolicy: "no-referrer", signal: AbortSignal.any([signal, AbortSignal.timeout(path === "hello" ? 12_000 : 5000)]),
+    redirect: "error", referrerPolicy: "no-referrer", signal,
   };
   const response = await fetch(base + path, options);
   check(response.ok && response.body && !response.redirected && response.url === base + path);
@@ -67,25 +78,38 @@ async function readJSON(path: "hello" | "session", request: RequestInit, signal:
   return body;
 }
 
-export async function findLanHost(signal: AbortSignal): Promise<{ fingerprint: string; connect: (publish: (state: GuestState) => void) => Session }> {
+class IncompatibleHost extends Error {}
+
+export async function findLanHost(signal: AbortSignal, permission: PermissionStatus | null): Promise<(publish: (state: GuestState) => void) => Session> {
+  if (permission?.state === "denied") throw new Error(deniedNetwork);
+  const waitingForPermission = permission?.state !== "granted";
+  // This one opt-in fetch may be paused by a native permission prompt.
+  // Start it from the click and retain both an upper bound and Cancel.
+  const deadline = AbortSignal.timeout(waitingForPermission ? 45_000 : 12_000);
   try {
     check(typeof RTCPeerConnection === "function" && crypto.subtle);
-    const hello = await readJSON("hello", { method: "GET" }, signal, 512);
-    check(hello.v === 1 && Object.keys(hello).length === 2);
+    const hello = await readJSON("hello", { method: "GET" }, AbortSignal.any([signal, deadline]), 512);
+    if (hello.v !== 1 || hello.admission !== "auto" || Object.keys(hello).length !== 3) throw new IncompatibleHost();
     const raw = point(hello.key);
     const host = await crypto.subtle.importKey("raw", raw, { name: "ECDH", namedCurve: "P-256" }, false, []);
-    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", raw));
-    const fingerprint = Array.from(digest.subarray(0, 8), n => n.toString(16).padStart(2, "0")).join("")
-      .match(/.{4}/g)!.join(" ").toUpperCase();
     let used = false;
-    const checkedAt = performance.now();
-    return { fingerprint, connect(publish) {
-      check(!used && !signal.aborted && performance.now() - checkedAt < 120_000);
+    return publish => {
+      check(!used && !signal.aborted);
+      if (permission?.state === "denied") throw new Error(deniedNetwork);
       used = true;
-      return connectLan(host, raw, fingerprint, publish);
-    } };
-  } catch {
-    throw new Error(badNetwork);
+      // This binds admission to the key from this click's discovery response.
+      // It proves key consistency, not the identity of a device or person.
+      return connectLan(host, raw, publish);
+    };
+  } catch (error) {
+    if (error instanceof IncompatibleHost) {
+      throw new Error("本地房主版本不符（D1）。请关闭旧版房间，下载并启动 v0.3.0 后重试。");
+    }
+    // The permission may have changed while the browser was handling the fetch.
+    const latestPermission = () => permission?.state;
+    if (latestPermission() === "denied") throw new Error(deniedNetwork);
+    if (latestPermission() === "granted") throw new Error(permittedNetwork);
+    throw new Error(deadline.aborted ? pendingNetwork : badNetwork);
   }
 }
 
@@ -119,7 +143,7 @@ async function encrypted(host: CryptoKey, hostRaw: Uint8Array, signal: AbortSign
       const reply = await readJSON("session", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ key, seq, data: encode(new Uint8Array(data)) }), keepalive: leaving,
-      }, signal, 12_000);
+      }, AbortSignal.any([signal, AbortSignal.timeout(5000)]), 12_000);
       check(reply.seq === seq && Object.keys(reply).length === 2);
       const ciphertext = decode(reply.data, 8208);
       check(ciphertext.length > 16);
@@ -134,12 +158,12 @@ async function encrypted(host: CryptoKey, hostRaw: Uint8Array, signal: AbortSign
   };
 }
 
-function connectLan(host: CryptoKey, raw: Uint8Array, fingerprint: string, publish: (state: GuestState) => void): Session {
+function connectLan(host: CryptoKey, raw: Uint8Array, publish: (state: GuestState) => void): Session {
   const stop = new AbortController();
   const peers = new Map<string, PeerLink>();
   const queue: Message[] = [];
   const lease = roomLease(() => end(expired));
-  const room = "本地房间 · " + fingerprint.slice(-4);
+  const room = "本地房间";
   let state: GuestState = { phase: "pending", self: "", room, peers: [], notice: "" };
   let self = "";
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -259,5 +283,5 @@ function connectLan(host: CryptoKey, raw: Uint8Array, fingerprint: string, publi
 
   publish(state);
   void start();
-  return { join() { /* Fingerprint confirmation starts admission. */ }, close: () => end("已退出。", true) };
+  return { join() { /* Admission already starts from the opt-in click. */ }, close: () => end("已退出。", true) };
 }

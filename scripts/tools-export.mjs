@@ -7,8 +7,8 @@ const sideSendVersion = JSON.parse(readFileSync(new URL('../extensions/sidesend-
 if (!/^\d+\.\d+\.\d+$/.test(sideSendVersion)) throw new Error('Invalid SideSend host version');
 export const sideSendBundles = new Set([
   'sidesend-host-' + sideSendVersion + '.zip',
-  'sidesend-lan-mac-0.2.0.zip',
-  'sidesend-lan-windows-0.2.0.zip',
+  'sidesend-host-0.3.0.command',
+  'sidesend-host-0.3.0.cmd',
 ]);
 
 export const toolDocuments = [
@@ -55,6 +55,11 @@ export function applyExportPolicy(directory) {
     if (line.length > 2000) throw new Error(`Pages header too long for ${document}`);
     for (const route of routes) headers.push(`${route}\n${line}\n  Referrer-Policy: no-referrer\n  X-Content-Type-Options: nosniff`);
   }
+  for (const launcher of sideSendBundles) if (launcher.endsWith('.command') || launcher.endsWith('.cmd')) {
+    for (const prefix of ['', '/tools']) {
+      headers.push(`${prefix}/${launcher}\n  Content-Type: application/octet-stream\n  Content-Disposition: attachment; filename="${launcher}"\n  X-Content-Type-Options: nosniff`);
+    }
+  }
   if (headers.length > 100) throw new Error('Too many Pages header rules');
   writeFileSync(join(directory, '_headers'), `${headers.join('\n\n')}\n`);
 }
@@ -62,7 +67,7 @@ export function applyExportPolicy(directory) {
 export function makeAssetManifest(directory, release) {
   const files = {};
   for (const entry of readdirSync(directory, { recursive: true }).sort()) {
-    if (/^sidesend-(?:host|lan-mac|lan-windows)-\d+\.\d+\.\d+\.zip$/.test(entry) && !sideSendBundles.has(entry)) {
+    if (/^sidesend-(?:host|lan-mac|lan-windows)-\d+\.\d+\.\d+\.(?:zip|command|cmd)$/.test(entry) && !sideSendBundles.has(entry)) {
       throw new Error('Unexpected stale SideSend package in export: ' + entry);
     }
     const isDocument = toolDocuments.some(document => entry === `${document}.html`);
