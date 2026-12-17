@@ -1,0 +1,20 @@
+* { box-sizing: border-box }
+body { margin: 0; font: 16px/1.65 system-ui,sans-serif; color: #202022 }
+header { padding: 16px 6%; border-bottom: 1px solid #eee; font-size: 15px }
+header span { float: right; color: #636366 }
+main { max-width: 630px; margin: 42px auto; padding: 0 20px }
+section { padding: 28px 20px 32px; border-radius: 22px; text-align: center; background: #f5f9f7 }
+svg, a { color: #147657 }
+h1 { margin: 6px 0; font-size: clamp(27px,5vw,36px); line-height: 1.3; letter-spacing: -.02em }
+h2 { margin: 24px 0 4px; font-size: 18px }
+p { margin: 6px 0 14px; color: #535657 }
+button { cursor: pointer; background: #fff; border: 1px solid #dadada; color: #202022; padding: 0 17px; min-height: 44px; border-radius: 12px; font: inherit; font-weight: 600 }
+button:hover { filter: brightness(.96) }
+button:disabled { opacity: .6; cursor: wait }
+.accent { background: #af400a; border-color: #af400a; color: white }
+.negative { color: #9f3015 }
+section button { margin-top: 8px; padding-inline: 28px }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 0; border-bottom: 1px solid #eee }
+.row b { flex: 1; min-width: 116px }
+aside { margin-top: 28px; border-top: 1px solid #eee; font-size: 14px }
+aside h2 { font-size: 15px }

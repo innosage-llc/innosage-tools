@@ -75,6 +75,7 @@ async function checkTool(browser, origin, document) {
     }
   });
   const page = await context.newPage();
+  if (document === 'sidesend') page.on('websocket', () => unexpected.push('unsolicited discovery'));
   page.setDefaultTimeout(20000);
   try {
     const path = document === 'index' ? '/tools/' : `/tools/${document}`;

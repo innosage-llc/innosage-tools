@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>房主 · 桌边传 SideSend</title>
+  <link rel="stylesheet" href="host.css">
+  <script type="module" src="host.mjs"></script>
+</head>
+<body>
+  <header><b>InnoSage</b> ／ 桌边传 SideSend <span>房主 · 测试版</span></header>
+  <main>
+    <section>
+      <svg viewBox="0 0 64 52" width="68" height="55" fill="none" stroke="currentColor" aria-hidden="true" stroke-width="2.8" stroke-linecap="round"><path d="M13 17Q32 1 51 17M20 25Q32 15 44 25M27 33Q32 29 37 33"/><circle cx="32" cy="42" r="2"/></svg>
+      <h1 id="title">开启一个临时房间</h1>
+      <p id="status" role="status">让同一网络上的手机和电脑在浏览器中互传文件。</p>
+      <button class="accent" id="create" data-testid="create">创建房间</button>
+      <button class="negative" id="close" data-testid="close" hidden>关闭房间</button>
+    </section>
+    <div id="active" hidden>
+      <h2>加入申请</h2>
+      <p>核对访客屏幕上的设备名后再允许。设备名是随机代号，不是身份凭证。</p>
+      <div id="requests" aria-live="polite"></div>
+      <h2>已加入的设备</h2>
+      <div id="members"></div>
+      <p><a href="https://tools-staging.innosage.co/tools/sidesend" target="_blank" rel="noopener noreferrer">在这台电脑上也打开收发页面 ↗</a></p>
+    </div>
+    <aside>
+      <h2>传输时请保持此页打开</h2>
+      <p>房间最多开放 30 分钟，最多 8 台访客设备。关闭房间或离开此页会中止传输。</p>
+      <p>仅在可信网络使用。匹配服务按网络出口 IP（IPv6 为 /64 网段）临时分组，交换连接信息。尝试直连时双方可能看到局域网地址。房主只负责邀请和准入。文件名和内容只在收发双方之间直传。</p>
+    </aside>
+  </main>
+</body>
+</html>

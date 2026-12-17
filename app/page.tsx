@@ -240,6 +240,9 @@ export default function ToolsIndexPage() {
           </a>
           .
         </p>
+        <a href="/tools/sidesend" className="inline-flex items-center gap-2 mt-5 rounded-full bg-emerald-50 text-emerald-900 px-4 py-2 text-sm font-medium hover:bg-emerald-100">
+          Try SideSend · 桌边传（测试版）<ArrowRight size={16} aria-hidden />
+        </a>
         <p className="mt-3 text-xs text-zinc-500">
           Maintained and reviewed by InnoSage · Updated {lastReviewed}
         </p>

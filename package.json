@@ -5,7 +5,7 @@
   "private": true,
   "scripts": {
     "dev": "infisical run -- next dev",
-    "prebuild": "node scripts/prepare-video-scissors.mjs && node scripts/prepare-byos.mjs && node scripts/prepare-workspace.mjs",
+    "prebuild": "node scripts/prepare-video-scissors.mjs && node scripts/prepare-byos.mjs && node scripts/prepare-workspace.mjs && python3 scripts/prepare-sidesend.py",
     "build": "next build",
     "postbuild": "node scripts/tools-export.mjs",
     "start": "next start",
@@ -100,11 +100,13 @@
     "eslint": "^9",
     "eslint-config-next": "16.1.6",
     "husky": "^9.1.7",
+    "miniflare": "5.20261006.1-alpha",
     "oxlint": "^1.48.0",
     "playwright": "1.62.1",
     "pngjs": "5.0.0",
     "tailwindcss": "^4",
     "typescript": "^5",
-    "wrangler": "4.149.0"
+    "wrangler": "4.149.0",
+    "ws": "8.21.0"
   }
 }

@@ -55,3 +55,6 @@ next-env.d.ts
 /.private/
 
 /public/byos-workspace/
+
+# Versioned staging extension prepared by the build
+/public/sidesend-host-*.zip

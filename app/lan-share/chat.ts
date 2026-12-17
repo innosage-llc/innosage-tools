@@ -1,6 +1,6 @@
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
-import { discardDestination, openDestination, type Destination } from "./destination";
+import { discardDestination, openDestination, openTemporaryDestination, type Destination } from "./destination";
 
 export const fileLimit = 64 * 1024 * 1024;
 const chunkSize = 16 * 1024;
@@ -128,11 +128,13 @@ export class PeerChat {
     private readonly channel: RTCDataChannel,
     private readonly publish: (view: ChatView) => void,
     private readonly onDisconnect: () => void,
+    // Optional SideSend profile. Existing QR peers still exchange the digest in the offer.
+    private readonly room?: { live: () => boolean; safeName: (name: string) => string },
   ) {
     channel.binaryType = "arraybuffer";
     channel.bufferedAmountLowThreshold = bufferedLow;
     channel.onmessage = ({ data }) => {
-      if (this.closed) return;
+      if (this.closed || (this.room && !this.room.live())) return;
       if (data instanceof ArrayBuffer) this.binary(data);
       else if (typeof data === "string" && data.length <= 32_768) {
         try { this.control(JSON.parse(data)); } catch { /* Ignore invalid peer messages. */ }
@@ -187,7 +189,7 @@ export class PeerChat {
   }
 
   private send(data: object) {
-    if (this.closed || this.channel.readyState !== "open") return false;
+    if (this.closed || this.channel.readyState !== "open" || (this.room && !this.room.live())) return false;
     try { this.channel.send(JSON.stringify(data)); return true; } catch { return false; }
   }
 
@@ -210,7 +212,8 @@ export class PeerChat {
       while (this.pausedUntil && this.outgoing === pending) await this.pausedUntil;
       if (this.outgoing !== pending) return;
       const transfer = { id: crypto.randomUUID(), name: cleanName(file.name), size: file.size };
-      if (!this.send({ type: "offer", ...transfer, digest: pending.digest })) throw new Error("disconnected");
+      const offer = this.room ? { id: transfer.id, size: transfer.size } : { ...transfer, digest: pending.digest };
+      if (!this.send({ type: "offer", ...offer })) throw new Error("disconnected");
       this.update({ outgoing: { ...transfer, phase: "offered", bytes: 0 }, preparing: false, note: "" });
     } catch {
       if (this.outgoing === pending) this.outgoing = undefined;
@@ -230,7 +233,7 @@ export class PeerChat {
     incoming.view = { ...incoming.view, choosing: true };
     this.update({ incoming: incoming.view, note: "" });
     try {
-      const destination = await openDestination(incoming.view.name);
+      const destination = this.room ? await openTemporaryDestination() : await openDestination(incoming.view.name);
       if (this.incoming !== incoming || incoming.view.phase !== "offered") {
         void discardDestination(destination);
         return;
@@ -305,16 +308,18 @@ export class PeerChat {
       this.send({ type: "receipt", id: messageId });
     } else if (data.type === "receipt") {
       this.update({ messages: this.view.messages.map(message => !("file" in message) && message.id === messageId && message.mine ? { ...message, delivered: true } : message) });
-    } else if (data.type === "offer" && typeof data.name === "string" && typeof data.size === "number" &&
-      Number.isSafeInteger(data.size) && data.size >= 0 && data.size <= fileLimit && typeof data.digest === "string" && hash.test(data.digest)) {
+    } else if (data.type === "offer" && typeof data.size === "number" &&
+      Number.isSafeInteger(data.size) && data.size >= 0 && data.size <= fileLimit &&
+      (this.room ? data.digest === undefined && data.name === undefined :
+        typeof data.name === "string" && typeof data.digest === "string" && hash.test(data.digest))) {
       if (this.incoming && ["offered", "receiving"].includes(this.incoming.view.phase)) {
         this.send({ type: "file-answer", id: messageId, accepted: false });
         return;
       }
       if (this.incoming?.view.phase !== "received") discardIncoming(this.incoming);
-      this.incoming = { digest: data.digest, checksum: sha256.create(), queue: Promise.resolve(),
+      this.incoming = { digest: typeof data.digest === "string" ? data.digest : "", checksum: sha256.create(), queue: Promise.resolve(),
         block: new Uint8Array(writeSize), used: 0, arrived: 0, sampledBytes: 0,
-        view: { id: messageId, name: cleanName(data.name), size: data.size, bytes: 0, phase: "offered" } };
+        view: { id: messageId, name: typeof data.name === "string" ? cleanName(data.name) : "1 个文件", size: data.size, bytes: 0, phase: "offered" } };
       this.update({ incoming: this.incoming.view });
     } else if (data.type === "file-answer" && transfer?.id === messageId && transfer.phase === "offered" && this.outgoing) {
       if (data.accepted === true) {
@@ -323,6 +328,13 @@ export class PeerChat {
       }
       else this.outPhase("declined");
     } else if (data.type === "file-end" && this.incoming?.view.id === messageId) {
+      if (this.room) {
+        if (this.incoming.view.phase !== "receiving" || this.incoming.checking) return;
+        if (typeof data.digest !== "string" || !hash.test(data.digest) || typeof data.name !== "string" ||
+            data.name.length > 180) return this.failIncoming(this.incoming);
+        this.incoming.digest = data.digest;
+        this.incoming.view = { ...this.incoming.view, name: this.room.safeName(data.name) };
+      }
       void this.finish(this.incoming);
     } else if (data.type === "file-progress" && transfer?.id === messageId && transfer.phase === "sending" &&
       this.outgoing && typeof data.bytes === "number" && Number.isSafeInteger(data.bytes) &&
@@ -393,6 +405,7 @@ export class PeerChat {
     try {
       await file.queue;
       if (this.incoming !== file || file.view.phase !== "receiving") return;
+      if (this.room && !this.room.live()) return;
       if (file.view.bytes !== file.view.size || bytesToHex(file.checksum.digest()) !== file.digest) {
         this.failIncoming(file);
         return;
@@ -439,10 +452,12 @@ export class PeerChat {
         const frame = new Uint8Array(idBytes + chunk.byteLength);
         frame.set(header);
         frame.set(new Uint8Array(chunk), idBytes);
+        if (this.room && !this.room.live()) return;
         channel.send(frame);
       }
       while (this.pausedUntil && this.outgoing === pending) await this.pausedUntil;
-      if (this.outgoing === pending && !this.send({ type: "file-end", id: transfer.id })) throw new Error("disconnected");
+      const metadata = this.room ? { name: transfer.name, digest: pending.digest } : {};
+      if (this.outgoing === pending && !this.send({ type: "file-end", id: transfer.id, ...metadata })) throw new Error("disconnected");
     } catch {
       if (this.outgoing === pending) {
         this.send({ type: "cancel", id: transfer.id });

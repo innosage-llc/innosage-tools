@@ -139,7 +139,7 @@ export async function verifyRelease(origin, identity, request = fetch) {
     }
     const checks = [];
     for (const [path, digest] of Object.entries(attested.files)) {
-      const asset = /^\/tools\/(?:_next\/static|video-scissors\/ffmpeg)\/[\w./-]+$/.test(path);
+      const asset = path === '/tools/sidesend-host-0.1.0.zip' || /^\/tools\/(?:_next\/static|video-scissors\/ffmpeg)\/[\w./-]+$/.test(path);
       const document = /^\/tools\/[a-z0-9-]*$/.test(path);
       if ((!asset && !document) || path.split('/').includes('..') || !/^[a-f0-9]{64}$/.test(digest)) {
         throw new Error('Asset manifest contains an invalid entry.');

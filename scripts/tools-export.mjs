@@ -5,14 +5,14 @@ import { fileURLToPath } from 'node:url';
 
 export const toolDocuments = [
   'index', 'audio-splitter', 'image-joiner', 'lan-share', 'markdown-to-pdf', 'meeting-fixer', 'qrcode',
-  'recorder', 'source', 'svg-to-image', 'url-to-qrcode', 'video-scissors', 'video-to-gif', 'visual-remix',
+  'recorder', 'sidesend', 'source', 'svg-to-image', 'url-to-qrcode', 'video-scissors', 'video-to-gif', 'visual-remix',
 ];
 
 export function sha256(bytes, encoding = 'hex') {
   return createHash('sha256').update(bytes).digest(encoding);
 }
 
-export function documentPolicy(html, connectToGitHub = false) {
+export function documentPolicy(html, connectToGitHub = false, sideSend = false) {
   const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)]
     .filter(([, attributes, body]) => body && !/\bsrc\s*=/i.test(attributes))
     .map(([, , body]) => `'sha256-${sha256(body, 'base64')}'`);
@@ -23,7 +23,7 @@ export function documentPolicy(html, connectToGitHub = false) {
     "img-src 'self' blob: data:",
     "media-src 'self' blob: data:",
     "font-src 'self'",
-    `connect-src 'self' blob:${connectToGitHub ? ' https://api.github.com' : ''}`,
+    `connect-src 'self' blob:${connectToGitHub ? ' https://api.github.com' : ''}${sideSend ? ' wss://innosage-sidesend-staging.innosage-draft.workers.dev' : ''}`,
     "worker-src 'self' blob:",
     "base-uri 'none'",
     "form-action 'none'",
@@ -35,7 +35,7 @@ export function applyExportPolicy(directory) {
   for (const document of toolDocuments) {
     const file = join(directory, `${document}.html`);
     const html = readFileSync(file, 'utf8');
-    const policy = documentPolicy(html, document === 'source');
+    const policy = documentPolicy(html, document === 'source', document === 'sidesend');
     if (!html.includes('<head>')) throw new Error(`Missing head in ${document}.html`);
     // The document retains its policy when a proxy does not preserve Pages headers.
     const meta = `<meta http-equiv="Content-Security-Policy" content="${policy}"><meta name="referrer" content="no-referrer">`;
@@ -55,7 +55,7 @@ export function makeAssetManifest(directory, release) {
   const files = {};
   for (const entry of readdirSync(directory, { recursive: true }).sort()) {
     const isDocument = toolDocuments.some(document => entry === `${document}.html`);
-    const isAsset = /^(?:_next\/static|video-scissors\/ffmpeg)\/.+\.(?:js|css|woff2?|wasm(?:\.gz)?)$/.test(entry);
+    const isAsset = entry === 'sidesend-host-0.1.0.zip' || /^(?:_next\/static|video-scissors\/ffmpeg)\/.+\.(?:js|css|woff2?|wasm(?:\.gz)?)$/.test(entry);
     if (!isDocument && !isAsset) continue;
     const path = isDocument ? (entry === 'index.html' ? '/tools/' : `/tools/${entry.slice(0, -5)}`) : `/tools/${entry}`;
     files[path] = sha256(readFileSync(join(directory, entry)));
