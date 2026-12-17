@@ -45,7 +45,7 @@ test('single data-only description contains no relay or public Internet candidat
     assert.equal(validSdp(sdp + suffix + '\r\n'), false);
 });
 
-test('MV3 key matches the host origin and signaling is scoped to this tool only', () => {
+test('legacy MV3 identity remains stable and the SideSend page cannot use its cloud signaling', () => {
   const manifest = JSON.parse(readFileSync('extensions/sidesend-host/manifest.json'));
   const id = createHash('sha256').update(Buffer.from(manifest.key, 'base64')).digest('hex')
     .slice(0, 32).replace(/./g, c => String.fromCharCode(97 + parseInt(c, 16)));
@@ -55,8 +55,10 @@ test('MV3 key matches the host origin and signaling is scoped to this tool only'
     assert.equal(field in manifest, false);
   const ws = new URL(signaling).origin;
   assert.ok(manifest.content_security_policy.extension_pages.includes('connect-src ' + ws));
-  assert.ok(documentPolicy('', false, true).includes(ws));
+  const sidesend = documentPolicy('', false, true);
+  assert.ok(sidesend.includes('http://sidesend.local:48862'));
+  assert.ok(!sidesend.includes(ws));
   assert.ok(!documentPolicy('').includes(ws));
   assert.ok(!documentPolicy('', true).includes(ws));
-  assert.ok(readFileSync('app/sidesend/guest.tsx', 'utf8').includes('sidesend-host-' + manifest.version + '.zip'));
+  assert.ok(!readFileSync('app/sidesend/guest.tsx', 'utf8').includes('sidesend-host-' + manifest.version + '.zip'));
 });

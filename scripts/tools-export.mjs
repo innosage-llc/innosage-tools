@@ -10,10 +10,10 @@ const sideSendVersion = JSON.parse(readFileSync(new URL('../extensions/sidesend-
 if (!/^\d+\.\d+\.\d+$/.test(sideSendVersion)) throw new Error('Invalid SideSend host version');
 export const sideSendBundles = new Set([
   'sidesend-host-' + sideSendVersion + '.zip',
-  'sidesend-lan-mac-0.3.5.zip',
-  'sidesend-host-0.3.5.cmd',
-  'sidesend-lan-mac-prod-0.3.5.zip',
-  'sidesend-host-prod-0.3.5.cmd',
+  'sidesend-lan-mac-0.3.6.zip',
+  'sidesend-host-0.3.6.cmd',
+  'sidesend-lan-mac-prod-0.3.6.zip',
+  'sidesend-host-prod-0.3.6.cmd',
 ]);
 
 export const toolDocuments = [
@@ -36,7 +36,7 @@ export function documentPolicy(html, connectToGitHub = false, sideSend = false) 
     "img-src 'self' blob: data:",
     "media-src 'self' blob: data:",
     "font-src 'self'",
-    `connect-src 'self' blob:${connectToGitHub ? ' https://api.github.com' : ''}${sideSend ? ' wss://innosage-sidesend-staging.innosage-draft.workers.dev http://sidesend.local:48862' : ''}`,
+    `connect-src 'self' blob:${connectToGitHub ? ' https://api.github.com' : ''}${sideSend ? ' http://sidesend.local:48862' : ''}`,
     ...(sideSend ? [`frame-src ${sideSendFrames}`] : []),
     "worker-src 'self' blob:",
     "base-uri 'none'",

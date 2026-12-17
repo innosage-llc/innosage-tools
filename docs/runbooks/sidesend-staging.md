@@ -1,5 +1,62 @@
 # SideSend — LAN host staging pilot
 
+## v0.3.6 candidate: nearby LAN file transfer with temporary reconnect
+
+Use the staging launcher advertised by `/tools/sidesend` for staging. The
+production page on the dedicated Tools origin advertises separate public
+launchers; do not mix these environments. Mac's ZIP contains the launcher and a
+README; Windows is a single `.cmd` download. Both require Node.js 22+ with no
+npm install. Keep the foreground launcher open. Do not bypass OS warnings.
+
+1. Both laptops open SideSend and click **加入本地房间**. The laptop running the
+   launcher must join in a browser tab if it needs to receive or send. No
+   extension, code or QR is required when nearby discovery works. The host's
+   short address and optional pinned mobile QR remain available as fallbacks.
+2. Match the intended recipient's temporary device code in person. In that row
+   use **选择文件** to send a request for one file (maximum 64 MiB); there is no
+   route-selection step. The receiver initially sees only the sender alias, count
+   and size, and can choose **接收文件** or **拒绝**. No filename, digest or file
+   bytes precede the receiver's acceptance.
+3. File bytes travel encrypted via the local room helper by default. The helper
+   buffers bounded ciphertext in memory; it does not write a file or relay to a
+   cloud service. The receiver's browser temporarily stores received chunks and
+   offers **保存文件** only after verification. Trusted LAN and trusted helper
+   are required: device codes are not identity verification, and the helper is
+   not authenticated as a physical person.
+4. A brief connection loss keeps the room visible for up to 12 seconds and
+   pauses new sends and accepts. Cancel remains available. A file already
+   verified can still be saved during that pause or after the room ends,
+   without contacting the room. An invalid session, closed room or expired
+   retry window will not reopen. Save or clear the local verified copy before
+   leaving, reloading or joining again; unfinished files are never saved or
+   automatically resent.
+
+D1 means no usable local host response was verified. Check the correct script
+and host origin, whether the script is still open and both devices are on a
+trusted shared network, and respond to the browser's genuine site-level
+permission prompt if one appears. Do not substitute a cloud rendezvous service
+or disable browser protections. For D2 or a permanent disconnect, follow the
+displayed expiration/rejoin guidance; do not infer a network or identity cause
+from the code alone. The extension and device-to-device WebRTC flow below are
+historical only; neither is exposed by v0.3.6.
+
+Before calling this ready, verify the exact exported scope and package digests,
+one deliberately rejected synthetic offer (zero payload), and one accepted
+multi-chunk file (download byte count and SHA-256). In a controlled short
+outage, verify send/accept are disabled while reconnecting, completed download
+remains accessible, and recovery does not prompt for new approval or start a
+new transfer automatically. A stopped/expired host removes active peers and
+transfers; verify that an earlier completed file still saves without a network
+request. Report
+fixture vs stock Chrome/device evidence separately; do not infer Windows,
+iPhone, or publisher approval from an isolated browser test.
+
+## Historical receipts for earlier staging builds
+
+The sections below describe earlier builds and their original diagnostics, not
+the current v0.3.6 flow. The legacy extension, cloud match route and WebRTC-only
+steps are no longer active in the candidate UI.
+
 ## v0.3.1 candidate: passive room diagnostics
 
 Laboratory builds are not an acceptance receipt. The known v0.2.0 staging
@@ -65,7 +122,7 @@ permission prompt does not prove the phone can reach the host.
   file transfer after receiver consent. Do not extend the legacy match service
   or add unrelated infrastructure to improve these checks.
 
-## Legacy Chrome extension diagnostic (optional)
+## Legacy Chrome extension diagnostic (historical)
 
 1. On a Mac or PC, open the verified staging deployment at /tools/sidesend.
    Download v0.1.1, unzip it, then go to chrome://extensions, enable Developer mode,
@@ -83,13 +140,13 @@ permission prompt does not prove the phone can reach the host.
    Files larger than 64 MiB each, folders and background sessions are out of scope.
    A room lasts at most 30 minutes and accepts eight guest sessions.
 
-## When discovery fails
+## Legacy match-service error codes (historical)
 
 - **D1:** the page did not reach the staging match service. Check that the correct test URL and the time window are still valid.
 - **D2:** service connected but no room offer arrived. Open **本房间的匹配诊断** on the host. Compare the displayed IPv4/IPv6 on the host and guest. Different families explain the lack of pairing; identical families do not prove the same egress. Zero matches alone does not identify the cause. If the host saw a match but no successful direct link, the offer or route did not finish.
 - **D3/D4/D5:** an attempt reached the connection stage but no valid local path was established. Show only the visitor’s error code and the counters on the host. We do not collect IPs, device identifiers, SDP, or logs for these diagnostics.
 
-## Boundaries
+## Legacy extension boundaries (historical)
 
 A staging-only Cloudflare Worker uses a hibernating SQLite Durable Object per
 shared egress (IPv4 or IPv6 /64), accepting at most one host. Its only purpose is
@@ -121,7 +178,7 @@ OS privacy settings, client isolation, split egress, blocked workers.dev access
 or an unsupported browser can prevent discovery. A browser may not expose a
 usable LAN route. No request for microphone/camera access is required.
 
-## Reproduction and deployment
+## Legacy pilot reproduction and deployment (historical)
 
 - npm ci and the normal Tools gatekeeper build the deterministic ZIP as a release
   asset, run the Worker/SDP tests, and verify no unsolicited connection on load.
