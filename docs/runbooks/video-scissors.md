@@ -14,11 +14,23 @@ See [frame export, timing and MCP-D qualification](video-scissors-frames.md).
 
 ## Muting audio
 
-- In **Audio** choose **Mute all** or **Mute ranges**. Leave Clip Segments empty
-  for the full source or specify which clips to keep. Choose **Apply mute** or
-  **Cut & mute**, play the rendered preview, then **Download MP4**. Unapplied
-  masks disable download. **Keep audio** and re-render to restore source audio;
-  Undo returns to the previous completed mask, clip plan and exact output.
+- Choose MP4 or MOV, then **Mute all** or **Mute ranges** in the **Audio** panel.
+  For a range, scrub the **Original timeline** and use **Use playhead** beneath
+  Start or End. Numeric seconds are also editable. The orange strip represents
+  selected silence, not a waveform or a rendered preview. **Trim video** is
+  optional; leaving it alone keeps the full picture.
+- Choose **Apply mute** (or **Cut & mute** when trimming), play the edited
+  preview, then **Download MP4**. Switch Original/Edited to compare. Scrubbing
+  the original timeline always takes you to original-source time. Unapplied
+  changes block download. **Reset mute** and re-render to restore source audio;
+  **Undo** returns to the previous completed mask, clip plan and exact output.
+- If mute is unavailable, the audio panel shows the specific reason. Source
+  details show reported local format facts. PNG and ChatGPT are optional and use
+  their separate existing paths.
+- Browser workflow check: after `npm run build`, run
+  `node scripts/video-scissors-ux.e2e.mjs` (Mac, Chrome and FFmpeg).
+  It tests keyboard import/seek, play/pause, start/end, remove/reset, 390px and
+  1366px layouts, both mute outputs, original video packet hash and zero uploads.
 - Up to 20 source-second intervals, start inclusive and end exclusive, rounded
   to microseconds. Overlap and adjacency coalesce. The mask runs after audio
   timestamp alignment and before clipping; repeated clips inherit it. AAC

@@ -148,7 +148,7 @@ test('local D browser: cuts, undo, reconnect, MCP mute, revoke and local audio-o
     };
     const download = async (name: string) => {
       const [item] = await Promise.all([
-        page.waitForEvent('download'), page.getByRole('button', { name: 'Download cut MP4 video', exact: true }).click(),
+        page.waitForEvent('download'), page.getByRole('button', { name: 'Download MP4', exact: true }).click(),
       ]);
       const path = join(scratch, name);
       await item.saveAs(path);
@@ -328,7 +328,7 @@ test('local D browser: cuts, undo, reconnect, MCP mute, revoke and local audio-o
     const localLevel = pcm('full-length.mp4');
     assert.ok(localLevel(1.18, 2.73) < 0.0001 && localLevel(0.1, 1) > 0.01 && localLevel(2.85, 4) > 0.01);
     await page.getByRole('radio', { name: 'Mute all' }).check();
-    assert.equal(await page.getByRole('button', { name: 'Download cut MP4 video' }).isDisabled(), true);
+    assert.equal(await page.getByRole('button', { name: 'Download MP4' }).isDisabled(), true);
     await page.getByRole('button', { name: 'Apply mute' }).click();
     await page.getByText('All audio muted. Preview or download your MP4.', { exact: true }).waitFor();
     await download('all.mp4');

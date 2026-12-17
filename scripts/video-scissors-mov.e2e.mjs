@@ -104,7 +104,7 @@ try {
     await page.getByRole('button',{name:mode==='Keep audio'?'Restore audio':'Apply mute',exact:true}).click();
     await page.getByText(expected,{exact:true}).waitFor({timeout:60000});
     await ready('Edited video preview', highRes ? 1.6 : 6, highRes ? 2160 : 320);
-    const [dl] = await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Download cut MP4 video',exact:true}).click()]);
+    const [dl] = await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Download MP4',exact:true}).click()]);
     assert.match(dl.suggestedFilename(), /^[^.]+-(muted|cut)\.mp4$/);
     const path = join(temp,output);
     await dl.saveAs(path);
@@ -144,7 +144,7 @@ try {
   await open(hevc);
   await page.getByText(/This MOV supports local audio muting/).first().waitFor();
   await ready('Original video preview');
-  assert.equal(await page.getByRole('button',{name:'Cut video segments',exact:true}).isDisabled(),true);
+  assert.equal(await page.getByText('Trim video · optional',{exact:true}).count(),0);
   const hevcPartial=await rendered('Mute ranges','Selected ranges muted. Preview or download your MP4.','hevc-range.mp4','hevc');
   const hevcLevels=levels(hevcPartial);
   assert(hevcLevels(.75,1)>.02 && hevcLevels(1.2,2.7)<.0001 && hevcLevels(3,4)>.02);
@@ -190,7 +190,7 @@ try {
   await page.getByText(/HEVC · hvc1 · yuv420p · 8-bit/).waitFor();
   await open(gen('synthetic.webm','libvpx-vp9','libopus'),'video/quicktime','renamed.mov');
   await page.getByText(/no supported container header/).first().waitFor();
-  assert.equal(await page.getByRole('radio',{name:'Mute all',exact:true}).isDisabled(),true);
+  assert.equal(await page.getByRole('radio',{name:'Mute all',exact:true}).count(),0);
   assert.deepEqual(attempts,[]);
   console.log(JSON.stringify({proofs,hevc:'mute-only hvc1; original video packet hash and timestamps unchanged', hlg4K60:'Main10 HLG BT.2020 color, 90° rotation, packet hashes and PTS/DTS preserved',webmWithFakeMovExtension:'rejected',externalOrUploadRequests:0}));
 } finally {
