@@ -4,6 +4,7 @@ import { isIPv4 } from 'node:net';
 
 export const HOST = 'sidesend.local:48862';
 export const PORT = 48862;
+const STAGING_SIDE_SEND = 'https://staging.innosage-tools.pages.dev/tools/sidesend';
 const ORIGINS = new Set(['https://staging.innosage-tools.pages.dev', 'https://tools-staging.innosage.co']);
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const limit = 12_000;
@@ -47,10 +48,13 @@ function readRequest(req, max = limit) {
   });
 }
 
-export function createRoom({ sameSubnet, validateSdp, refused = () => {}, life = 1_800_000, inviteAddress, forward = false } = {}) {
+export function createRoom({ sameSubnet, validateSdp, refused = () => {}, life = 1_800_000, inviteAddress, forward = false, short = false } = {}) {
   forward = forward === true;
   if (inviteAddress !== undefined && !privateV4(inviteAddress)) throw Error('invalid invite address');
   const inviteHost = inviteAddress ? inviteAddress + ':' + PORT : null;
+  // Match the hosted link transport: canonical private dotted IPv4 with a
+  // non-broadcast host octet. Keep the existing numeric invitation unchanged.
+  short = short === true && inviteHost !== null && !/\.(?:0|255)$/.test(inviteAddress);
   const room = createECDH('prime256v1');
   const publicKey = room.generateKeys();
   const start = performance.now();
@@ -61,8 +65,9 @@ export function createRoom({ sameSubnet, validateSdp, refused = () => {}, life =
   let invite;
   const validInvite = () => invite && Date.now() < invite.until && performance.now() < invite.deadline;
 
-  // This capability is handed to the local foreground launcher only. It is
-  // never sent by hello or recorded in diagnostics.
+  // Only the foreground launcher and an explicitly requesting, already joined
+  // browser on the host machine receive this capability. The latter response is
+  // encrypted. It is never sent by hello or by the short address.
   function invitation() {
     if (!inviteHost || !alive()) return null;
     if (!validInvite()) {
@@ -81,6 +86,7 @@ export function createRoom({ sameSubnet, validateSdp, refused = () => {}, life =
 
   function canApply(msg, numeric) {
     if (!numeric) return is(msg, 't') && msg.t === 'apply';
+    if (short && is(msg, 't', 'locator') && msg.t === 'apply' && msg.locator === 1) return true;
     return is(msg, 't', 'invite') && msg.t === 'apply' && typeof msg.invite === 'string' &&
       /^[A-Za-z0-9_-]{32}$/.test(msg.invite) && validInvite() &&
       timingSafeEqual(Buffer.from(msg.invite, 'base64url'), invite.token);
@@ -280,6 +286,10 @@ export function createRoom({ sameSubnet, validateSdp, refused = () => {}, life =
     if (p.state === 'ended') return { t: 'end' };
     if (is(msg, 't') && msg.t === 'poll') return p.events.shift() ?? { t: 'pong' };
     if (is(msg, 't') && msg.t === 'leave') { drop(p); return { t: 'end' }; }
+    if (is(msg, 't') && msg.t === 'host-share') {
+      const invite = short && ready(p) && p.address === inviteAddress && invitation();
+      return invite ? { t: 'host-share', ...invite } : { t: 'host-share-denied' };
+    }
     if (forward && ready(p) && typeof msg?.t === 'string' && msg.t.startsWith('fwd-')) return controlForward(p, msg);
     if (!ready(p) || !is(msg, 't', 'id', 'key', 'sdp') || !uuid.test(msg.id) || !uuid.test(msg.key) || (!validateSdp || !validateSdp(msg.sdp))) throw Error('signal');
     const pair = pairs.get(msg.key);
@@ -312,6 +322,7 @@ export function createRoom({ sameSubnet, validateSdp, refused = () => {}, life =
   }
 
   let budget = 0, forwardBudget = 0;
+  let shortBudget = 0, shortWindow = performance.now();
   let windowStart = performance.now();
   const server = createServer({ maxHeaderSize: 4096, requestTimeout: 5000, headersTimeout: 3500 }, async (req, res) => {
     const reply = (status, body) => {
@@ -322,6 +333,21 @@ export function createRoom({ sameSubnet, validateSdp, refused = () => {}, life =
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     const numeric = inviteHost !== null && req.headers.host === inviteHost;
+    if (short && req.url === '/sidesend') {
+      // The LAN entry point returns only a locator, never a bearer, key,
+      // room state, mutable redirect, CORS grant, or application response.
+      if (!numeric || !sameSubnet?.(req.socket.remoteAddress)) return reply(403);
+      if (req.method !== 'GET') return reply(405);
+      if (req.headers['transfer-encoding'] || (req.headers['content-length'] !== undefined &&
+          req.headers['content-length'] !== '0')) return reply(400);
+      if (!alive()) return reply(410);
+      const now = performance.now();
+      if (now - shortWindow >= 10_000) { shortWindow = now; shortBudget = 0; }
+      if (++shortBudget > 32) return reply(429);
+      res.writeHead(303, { Location: STAGING_SIDE_SEND + '#sidesend=2.' + inviteAddress });
+      res.end();
+      return;
+    }
     if ((!numeric && req.headers.host !== HOST) || !ORIGINS.has(req.headers.origin) || !sameSubnet?.(req.socket.remoteAddress)) return reply(403);
     res.setHeader('Access-Control-Allow-Origin', req.headers.origin);
     res.setHeader('Vary', 'Origin');
@@ -378,7 +404,8 @@ export function createRoom({ sameSubnet, validateSdp, refused = () => {}, life =
         members.set(wire.key, member);
         used.add(wire.key);
         admit(member);
-        response = { t: 'ready', id: member.id, until };
+        response = { t: 'ready', id: member.id, until,
+          ...(short && member.address === inviteAddress ? { shortAddress: inviteAddress } : {}) };
       } else response = handle(member, msg);
       member.next++;
       if (ready(member)) member.last = performance.now();

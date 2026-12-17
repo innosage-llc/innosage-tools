@@ -1,4 +1,6 @@
 export type LanInvitation = { ip: string; key: string; token: string; until: number };
+export type LanLocator = { ip: string; kind: "short" };
+export type LanJoin = LanInvitation | LanLocator;
 export type LanLinkTransport = (path: "hello" | "session" | "forward", body: string | undefined, signal: AbortSignal, max: number) => Promise<Record<string, unknown>>;
 const originList = new Set(["https://staging.innosage-tools.pages.dev", "https://tools-staging.innosage.co"]);
 const bridge = "/tools/sidesend-link/";
@@ -6,7 +8,7 @@ const bridgeScript = bridge + "bridge-sw.js?v=forward-1";
 const framePattern = /^\/tools\/sidesend-link\/[a-f0-9]{32}\.html$/;
 const fail = "这个邀请链接无法建立本地连接。请确认房间与链接未过期、双方在同一个可信 Wi‑Fi，并回应本站的浏览器本地网络权限提示。不会改用云端。";
 
-function privateV4(ip: string) {
+export function privateV4(ip: string) {
   if (!/^(?:0|[1-9][0-9]{0,2})(?:\.(?:0|[1-9][0-9]{0,2})){3}$/.test(ip)) return false;
   const [a,b,c,d] = ip.split(".").map(Number);
   return c <= 255 && b <= 255 && d > 0 && d < 255 &&
@@ -22,6 +24,14 @@ export function readLanInvitation(hash: string): LanInvitation | null {
   const until = Number(deadline);
   if (!privateV4(ip) || !key.startsWith("B") || until <= now || until - now > 10 * 60_000 + 30_000) return null;
   return { ip, key, token, until };
+}
+
+export function readLanJoin(hash: string): LanJoin | null {
+  // v2 is only an explicitly opened locator. It never controls transport
+  // scheme, port, path, origin, or authenticates the hostname/room.
+  const exact = /^#sidesend=2\.([0-9.]{7,15})$/.exec(hash);
+  if (exact && privateV4(exact[1])) return { ip: exact[1], kind: "short" };
+  return readLanInvitation(hash);
 }
 
 function deadline<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
@@ -60,9 +70,9 @@ async function activeWorker(registration: ServiceWorkerRegistration, signal: Abo
   return await action;
 }
 
-export async function openLanLinkTransport(invitation: LanInvitation, outer: AbortSignal) {
+export async function openLanLinkTransport(invitation: LanJoin, outer: AbortSignal) {
   if (!isSecureContext || !originList.has(location.origin) || !("serviceWorker" in navigator) || !privateV4(invitation.ip) ||
-      !["/tools/sidesend","/tools/sidesend/"].includes(location.pathname) || location.search || invitation.until <= Date.now()) throw new Error(fail);
+      !["/tools/sidesend","/tools/sidesend/"].includes(location.pathname) || location.search || ('until' in invitation && invitation.until <= Date.now())) throw new Error(fail);
   const handshake = AbortSignal.any([outer,AbortSignal.timeout(9_000)]);
   const worker = await activeWorker(await deadline(navigator.serviceWorker.register(bridgeScript,{scope:bridge,updateViaCache:"none"}),handshake),handshake);
   const ask = new MessageChannel();

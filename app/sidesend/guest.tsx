@@ -9,7 +9,8 @@ import { PeerChat, fileLimit, type ChatView, type Transfer } from "../lan-share/
 import { useScreenAwake } from "../lan-share/screen-awake";
 import { connectGuest, type GuestState } from "./guest-session";
 import { findLanHost, findLanHostFromLink, LanInvitationError, localNetworkPermission } from "./guest-lan-session";
-import { openLanLinkTransport, readLanInvitation, type LanInvitation } from "./guest-join-link";
+import { openLanLinkTransport, readLanJoin, type LanJoin } from "./guest-join-link";
+import GuestSharePanel from "./guest-share-panel";
 import ForwardPanel from "./guest-forward-panel";
 import s from "./guest.module.css";
 
@@ -239,15 +240,15 @@ const serverPlatform = (): Platform => "other";
 function Install({ discoverExtension }: { discoverExtension: () => void }) {
   const platform = useSyncExternalStore(subscribePlatform, clientPlatform, serverPlatform);
   const downloads = [
-    { os: "mac", name: "macOS ZIP", href: "/tools/sidesend-lan-mac-0.3.3.zip" },
-    { os: "windows", name: "Windows 脚本", href: "/tools/sidesend-host-0.3.3.cmd" },
+    { os: "mac", name: "macOS ZIP", href: "/tools/sidesend-lan-mac-0.3.4.zip" },
+    { os: "windows", name: "Windows 脚本", href: "/tools/sidesend-host-0.3.4.cmd" },
   ];
   if (platform === "windows") downloads.reverse();
   return (
     <section className={s.install}>
       <h2><Laptop size={22} aria-hidden />{platform === "mobile" ? "开房需要一台电脑" : "在电脑上开房间"}</h2>
       {platform === "mobile" ? <p>手机无需安装，只负责加入。请在同一 Wi-Fi 下，用 Mac 或 Windows 电脑打开本页下载房主脚本。手机能否加入取决于浏览器和网络，iOS 与 Android 真机尚未验证。</p> : <>
-        <p>房主脚本 · v0.3.3 · 无需安装扩展，不需要 npm install</p>
+        <p>房主脚本 · v0.3.4 · 无需安装扩展，不需要 npm install</p>
         <div className={s.actions}>
           {downloads.map(item =>
             <a key={item.os} data-testid={"lan-host-" + item.os} className={s.button} download href={item.href}>
@@ -257,7 +258,7 @@ function Install({ discoverExtension }: { discoverExtension: () => void }) {
         <ol>
           <li>需要 Node.js 22 或以上版本。未安装时，先从 <a className={s.textLink} href="https://nodejs.org/download" target="_blank" rel="noreferrer">Node.js 官网</a>手动安装。</li>
           {platform !== "windows" && <li>Mac：解压 ZIP，双击 <code>start-mac.command</code>。如需从终端启动，进入解压文件夹后运行 <code>sh start-mac.command</code>，或查看包里的 README。</li>}
-          {platform !== "mac" && <li>Windows：无需解压，尝试双击下载的 <code>sidesend-host-0.3.3.cmd</code>。Windows 实机尚未验证。</li>}
+          {platform !== "mac" && <li>Windows：无需解压，尝试双击下载的 <code>sidesend-host-0.3.4.cmd</code>。Windows 实机尚未验证。</li>}
           <li>看到「房间已开」后保持窗口打开，不用输入设备代号或批准加入。若系统明确阻止运行，请不要绕过保护。</li>
           <li>同一可信 Wi-Fi 下的设备打开本页，点「加入本地房间」。房主电脑也能收发：保持脚本运行，并在同一台电脑的浏览器里加入。</li>
         </ol>
@@ -294,7 +295,7 @@ function Help() {
 
 const closed: GuestState = { phase: "closed", self: "", peers: [], room: "", notice: "" };
 const unusableInvite = "邀请无效或已过期，请向房主获取新链接。";
-type InvitePreview = { invitation: LanInvitation } | { error: string };
+type InvitePreview = { invitation: LanJoin } | { error: string };
 
 export default function Guest() {
   const [state, setState] = useState<GuestState | null>(null);
@@ -367,9 +368,9 @@ export default function Guest() {
         return;
       }
       if (session.current || probe.current) return;
-      let invitation: LanInvitation | null;
-      try { invitation = readLanInvitation(hash); } catch { invitation = null; }
-      setPreview(invitation && invitation.until > Date.now() ? { invitation } : { error: unusableInvite });
+      let invitation: LanJoin | null;
+      try { invitation = readLanJoin(hash); } catch { invitation = null; }
+      setPreview(invitation && (!('until' in invitation) || invitation.until > Date.now()) ? { invitation } : { error: unusableInvite });
     }
     // The deferred read also works under React's development effect replay.
     queueMicrotask(readLink);
@@ -381,13 +382,14 @@ export default function Guest() {
   }, []);
 
   useEffect(() => {
-    if (!preview || !("invitation" in preview)) return;
+    if (!preview || !("invitation" in preview) || !('until' in preview.invitation)) return;
+    const until = preview.invitation.until;
     const expire = () => {
-      if (Date.now() < preview.invitation.until) return;
+      if (Date.now() < until) return;
       setPreview(current => current === preview ? { error: unusableInvite } : current);
     };
     const timer = setTimeout(() => setPreview(current => current === preview ? { error: unusableInvite } : current),
-      Math.max(0, preview.invitation.until - Date.now()));
+      Math.max(0, until - Date.now()));
     document.addEventListener("visibilitychange", expire);
     return () => {
       clearTimeout(timer);
@@ -490,8 +492,9 @@ export default function Guest() {
   }
 
 
-  async function joinInvitation(invitation: LanInvitation) {
-    if (invitation.until <= Date.now()) {
+  async function joinInvitation(invitation: LanJoin) {
+    const expired = () => 'until' in invitation && invitation.until <= Date.now();
+    if (expired()) {
       setPreview({ error: unusableInvite });
       return;
     }
@@ -519,13 +522,15 @@ export default function Guest() {
     } catch (error) {
       if (epoch !== generation.current) return;
       probe.current = null;
-      setState({ ...closed, notice: error instanceof LanInvitationError ? error.message : invitation.until <= Date.now()
+      setState({ ...closed, notice: error instanceof LanInvitationError ? error.message : expired()
         ? unusableInvite
         : "此浏览器未能打开邀请的本地连接（L3）。请确认房主仍开房，且使用支持本地网络访问的浏览器。没有改用云端。" });
     } finally {
       transport?.close();
     }
   }
+
+  const short = preview && "invitation" in preview && "kind" in preview.invitation ? preview.invitation : null;
 
   return (
     <div lang="zh-CN" data-testid="sidesend" data-phase={phase} className={s.page}>
@@ -536,14 +541,16 @@ export default function Guest() {
 
       {preview && available ? (
         <section data-testid="invite-preview" className={s.nearby}>
-          <h2 aria-live="polite">通过邀请链接加入</h2>
+          <h2 aria-live="polite">{short ? "通过局域网短地址加入" : "通过邀请链接加入"}</h2>
           {"invitation" in preview ? <>
             <p>只在你认识房主、且设备连着同一个可信 Wi-Fi 时加入。文件默认直传，接收仍须逐个确认。</p>
-            <p>打开此页不会连接房间。请勿转发此链接。</p>
+            {short
+              ? <p>短地址 <code>{short.ip}:48862/sidesend</code> 不验证房主身份。点击加入前不会连接这个地址。</p>
+              : <p>打开此页不会连接房间。请勿转发此链接。</p>}
           </> : <p role="status" className={s.notice}>{preview.error}</p>}
           <div className={s.actions}>
             {"invitation" in preview && <button data-testid="invite-join" className={s.primary} onClick={() => void joinInvitation(preview.invitation)}>
-              加入邀请的房间<ArrowRight size={17} aria-hidden />
+              {short ? "加入本地房间" : "加入邀请的房间"}<ArrowRight size={17} aria-hidden />
             </button>}
             <button data-testid="invite-dismiss" onClick={() => { setPreview(null); setState(null); }}>返回自动发现</button>
           </div>
@@ -556,6 +563,7 @@ export default function Guest() {
           </div>
           <p>本机：<strong data-testid="self">{state?.self}</strong> · 已直连 {active.length} 台设备{canForwardTo > 0 && " · 可选房主中转 " + canForwardTo + " 台"}</p>
           <p className={s.muted}>{awake ? "已保持亮屏。" : "请保持亮屏。"}传输时不要切到后台。请及时保存文件，房间关闭或离开后将无法下载。</p>
+          {state?.hostShare && <GuestSharePanel {...state.hostShare} />}
           {active.length ? (
             <p className={s.guide}>先当面确认对方屏幕上的设备代号。代号是临时标识，不代表身份已验证。可多选，每个最多 64 MiB，对方逐个确认。</p>
           ) : (

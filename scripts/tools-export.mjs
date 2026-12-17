@@ -7,8 +7,8 @@ const sideSendVersion = JSON.parse(readFileSync(new URL('../extensions/sidesend-
 if (!/^\d+\.\d+\.\d+$/.test(sideSendVersion)) throw new Error('Invalid SideSend host version');
 export const sideSendBundles = new Set([
   'sidesend-host-' + sideSendVersion + '.zip',
-  'sidesend-lan-mac-0.3.3.zip',
-  'sidesend-host-0.3.3.cmd',
+  'sidesend-lan-mac-0.3.4.zip',
+  'sidesend-host-0.3.4.cmd',
 ]);
 
 export const toolDocuments = [

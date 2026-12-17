@@ -193,3 +193,11 @@ accept a new synthetic multi-chunk file on an actual Android/Mac room and compar
 the receiving byte count and SHA. Do not mistake loopback fixture assertions for
 ordinary physical LAN verification, or claim Windows/Safari native behavior
 from Chromium presentation tests.
+
+## v0.3.4: nearby laptops, optional short address, optional phone QR
+
+- Start the current host launcher. Both laptops use **加入本地房间**; no address or QR is required for nearby discovery.
+- The same-machine host browser displays an address like `192.168.0.13:48862/sidesend` (example only). If another device cannot discover the room, open the copied HTTP short address in its browser and then select **加入本地房间**. If a browser warns about the LAN HTTP page, do not bypass it: use nearby discovery or the pinned link.
+- For a phone, the host can explicitly display the mobile QR. Its image is generated locally using the original pinned invite and its actual expiry. Do not share it outside the trusted LAN.
+
+The exact local `/sidesend` GET redirects to one allowed HTTPS origin with a private IPv4 locator in the fragment, with no key, secret or file. The hosted app clears the fragment and does not contact that node until explicit acceptance. The short locator is open-room admission on a trusted same subnet, like nearby discovery, not host authentication or room pinning. A replacement room at the same address may be different. The original approved-Origins/subnet/Host checks, encrypted admission, full pinned invitation, direct-first route and per-file acceptance are unchanged. Windows and iPhone/browser execution need independent physical evidence.

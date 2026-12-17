@@ -1,7 +1,7 @@
 import { direct, guestName, packet, roomLease, validId, type Link } from "@/lib/sidesend-rtc.mjs";
 import { LanForward } from "./guest-lan-forward";
 import type { GuestState } from "./guest-session";
-import type { LanInvitation, LanLinkTransport } from "./guest-join-link";
+import { privateV4, readLanInvitation, type LanInvitation, type LanJoin, type LanLinkTransport } from "./guest-join-link";
 
 const base = "http://sidesend.local:48862/v1/";
 const origins = new Set(["https://staging.innosage-tools.pages.dev", "https://tools-staging.innosage.co"]);
@@ -23,12 +23,13 @@ const expired = "房间或连接已到期，请房主确认房间仍开放，再
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
 type Session = { join: () => void; close: () => void };
-type LinkConnection = { invitation: LanInvitation; request: LanLinkTransport; close: () => void };
-type LinkAdmission = Omit<LinkConnection, "invitation"> & { token: string; until: number };
+type LinkConnection = { invitation: LanJoin; request: LanLinkTransport; close: () => void };
+type LinkAdmission = Omit<LinkConnection, "invitation"> & ({ token: string; until: number } | { locator: 1 });
 export class LanInvitationError extends Error {}
 const invalidInvitation = "邀请无效或已过期，未加入房间（L1）。请让房主发新链接。";
 const keyChanged = "本地房间与邀请不匹配，已停止（L2）。请确认房主电脑并获取新链接。";
 const linkUnavailable = "未能联系邀请中的本地房间（L3）。请检查房主是否仍开房、是否在同一可信 Wi-Fi，以及本站的本地网络权限。没有改用云端。";
+const shortUnavailable = "无法加入短地址指定的房间。请确认房主已运行当前版本、双方在同一可信 Wi-Fi，或请房主给你发邀请链接。没有改用云端。";
 type Message = Record<string, unknown>;
 type PeerLink = { link: Link; key: string; waiting: boolean; caller: boolean };
 
@@ -134,7 +135,11 @@ export async function findLanHostFromLink(
 ): Promise<(publish: (state: GuestState) => void) => Session> {
   const permissionState = () => permission?.state;
   if (permissionState() === "denied") throw new LanInvitationError(deniedNetwork);
-  const deadline = link.invitation.until - Date.now();
+  const invite = 'until' in link.invitation ? link.invitation : null;
+  const expiredInvite = () => !!invite && Date.now() >= invite.until;
+  const unverified = invite ? keyChanged : shortUnavailable;
+  const unavailable = invite ? linkUnavailable : shortUnavailable;
+  const deadline = invite ? invite.until - Date.now() : 45_000;
   if (deadline <= 0 || signal.aborted) throw new LanInvitationError(invalidInvitation);
   const timeout = Math.min(deadline, permission?.state === "granted" ? 12_000 : 45_000);
   const guard = AbortSignal.any([signal, AbortSignal.timeout(timeout)]);
@@ -143,28 +148,30 @@ export async function findLanHostFromLink(
     check(origins.has(location.origin) && isSecureContext && typeof RTCPeerConnection === "function" && crypto.subtle);
     hello = await link.request("hello", undefined, guard, 512);
   } catch {
-    if (Date.now() >= link.invitation.until) throw new LanInvitationError(invalidInvitation);
+    if (expiredInvite()) throw new LanInvitationError(invalidInvitation);
     if (permissionState() === "denied") throw new LanInvitationError(deniedNetwork);
-    throw new LanInvitationError(linkUnavailable);
+    throw new LanInvitationError(unavailable);
   }
-  if (guard.aborted || Date.now() >= link.invitation.until) throw new LanInvitationError(invalidInvitation);
-  if (!helloValid(hello) || hello.key !== link.invitation.key) {
-    throw new LanInvitationError(keyChanged);
-  }
+  if (expiredInvite()) throw new LanInvitationError(invalidInvitation);
+  if (guard.aborted) throw new LanInvitationError(unavailable);
+  if (!helloValid(hello) || (invite && hello.key !== invite.key)) throw new LanInvitationError(unverified);
   let raw: Uint8Array<ArrayBuffer>;
   let host: CryptoKey;
   try {
     raw = point(hello.key);
     host = await crypto.subtle.importKey("raw", raw, { name: "ECDH", namedCurve: "P-256" }, false, []);
   } catch {
-    throw new LanInvitationError(keyChanged);
+    throw new LanInvitationError(unverified);
   }
   let used = false;
   return publish => {
-    if (used || signal.aborted || Date.now() >= link.invitation.until) throw new LanInvitationError(invalidInvitation);
+    if (expiredInvite()) throw new LanInvitationError(invalidInvitation);
+    if (used || signal.aborted) throw new LanInvitationError(unavailable);
     if (permissionState() === "denied") throw new LanInvitationError(deniedNetwork);
     used = true;
-    return connectLan(host, raw, publish, hello.forward === "lan-only-v1", { request: link.request, close: link.close, token: link.invitation.token, until: link.invitation.until });
+    return connectLan(host, raw, publish, hello.forward === "lan-only-v1", {
+      request: link.request, close: link.close, ...(invite ? { token: invite.token, until: invite.until } : { locator: 1 }),
+    });
   };
 }
 
@@ -230,8 +237,10 @@ function connectLan(host: CryptoKey, raw: Uint8Array, publish: (state: GuestStat
   let exchange: Awaited<ReturnType<typeof encrypted>> | undefined;
   const linkRequest = admission?.request;
   const closeLink = admission?.close;
-  const inviteUntil = admission?.until;
-  let inviteToken = admission?.token;
+  const pinned = admission && 'until' in admission ? admission : undefined;
+  const short = admission && 'locator' in admission;
+  const inviteUntil = pinned?.until;
+  let inviteToken = pinned?.token;
   admission = undefined;
   let inviteTimer: ReturnType<typeof setTimeout> | undefined;
   let busy = false;
@@ -239,12 +248,14 @@ function connectLan(host: CryptoKey, raw: Uint8Array, publish: (state: GuestStat
   let leaving = false;
   const update = (change: Partial<GuestState>) => publish(state = { ...state, ...change });
 
+  const command = (message: Message) => new Promise<Message>((resolve, reject) => {
+    if (ended || !lease.live() || queue.length >= 16) return reject(new Error(protocolError));
+    queue.push({ message, resolve, reject });
+    schedule(0);
+  });
+
   const forward = canForward ? new LanForward(
-    message => new Promise<Message>((resolve, reject) => {
-      if (ended || !lease.live() || queue.length >= 16) return reject(new Error(protocolError));
-      queue.push({ message, resolve, reject });
-      schedule(0);
-    }),
+    command,
     (payload, signal) => {
       const guard = AbortSignal.any([signal, stop.signal, AbortSignal.timeout(5500)]);
       const body = JSON.stringify(payload);
@@ -282,7 +293,7 @@ function connectLan(host: CryptoKey, raw: Uint8Array, publish: (state: GuestStat
       leaving = true;
       if (!busy) finishLeave();
     } else finishTransport();
-    update({ phase: "closed", peers: [], self: "", room: "", notice, forward: undefined });
+    update({ phase: "closed", peers: [], self: "", room: "", notice, forward: undefined, hostShare: undefined });
   }
 
   function remove(id: string, failed = false) {
@@ -391,7 +402,7 @@ function connectLan(host: CryptoKey, raw: Uint8Array, publish: (state: GuestStat
       exchange = await encrypted(host, raw, stop.signal, linkRequest);
       if (ended || !lease.live()) return;
       if (inviteUntil !== undefined && Date.now() >= inviteUntil) return end(invalidInvitation);
-      const reply = await exchange(inviteToken ? { t: "apply", invite: inviteToken } : { t: "apply" });
+      const reply = await exchange(inviteToken ? { t: "apply", invite: inviteToken } : short ? { t: "apply", locator: 1 } : { t: "apply" });
       inviteToken = undefined;
       if (ended) return;
       if (inviteUntil !== undefined && Date.now() >= inviteUntil) return end(invalidInvitation);
@@ -401,9 +412,21 @@ function connectLan(host: CryptoKey, raw: Uint8Array, publish: (state: GuestStat
       clearTimeout(inviteTimer);
       lease.pong();
       self = reply.id;
-      update({ self: guestName(self) });
+      const address = reply.shortAddress;
+      if (address !== undefined) check(typeof address === "string" && privateV4(address));
+      const requestInvite = async (): Promise<LanInvitation> => {
+        check(typeof address === "string" && state.phase === "joined" && !ended && lease.live());
+        const shared = await command({ t: "host-share" });
+        check(!ended && lease.live() && shared.t === "host-share" && shared.ip === address &&
+          Object.keys(shared).length === 5 && typeof shared.key === "string" && shared.key.length === 87 &&
+          typeof shared.token === "string" && shared.token.length === 32 && Number.isSafeInteger(shared.until));
+        const invite = readLanInvitation("#sidesend=1." + [address, shared.key, shared.token, shared.until].join("~"));
+        check(invite);
+        return invite;
+      };
+      update({ self: guestName(self), hostShare: typeof address === "string" ? { address, requestInvite } : undefined });
     } catch {
-      end(protocolError);
+      end(short ? shortUnavailable : protocolError);
     } finally {
       busy = false;
       if (leaving) finishLeave();

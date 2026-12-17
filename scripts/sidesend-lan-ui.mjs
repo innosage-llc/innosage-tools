@@ -151,7 +151,7 @@ try {
       await item.getByText('此设备', {exact:false}).waitFor();
       assert.match(await item.innerText(), /此设备/);
       assert.doesNotMatch(await p.getByTestId('lan-host-'+other).innerText(), /此设备/);
-      const script = os === 'mac' ? 'sidesend-lan-mac-0.3.3.zip' : 'sidesend-host-0.3.3.cmd';
+      const script = os === 'mac' ? 'sidesend-lan-mac-0.3.4.zip' : 'sidesend-host-0.3.4.cmd';
       assert.equal(await item.getAttribute('href'), '/tools/'+script);
       if (simulated) assert.equal(hash(await readFile('out/'+script)), hash(await readFile('public/'+script)));
       else {
@@ -228,4 +228,25 @@ try {
     await clean();
     console.log('PASS',name);
   }
+
+  for (const [locator, accepted] of [
+    ['192.168.41.21', true], ['172.16.3.4', true], ['10.10.4.21', true],
+    ['8.8.8.8', false], ['127.0.0.1', false], ['169.254.1.4', false],
+    ['192.168.41.21:8080', false], ['192.168.41.21/path', false], ['192.168.41.21@evil.test', false],
+    ['192.168.41.021', false], ['192.168.41.21?x=1', false], ['192.168.41.21%23danger', false],
+  ]) {
+    const {page,calls,clean} = await setup({width:1180,permission:'granted',kind:'missing'});
+    await page.evaluate(hash=>{location.hash=hash;},'#sidesend=2.'+locator);
+    await page.getByTestId('invite-preview').waitFor();
+    assert.equal(new URL(page.url()).hash,'');
+    assert.equal(await page.getByTestId('invite-join').count(),accepted?1:0);
+    assert.equal(await page.locator('iframe').count(),0);
+    assert.deepEqual(calls,[],'No requests are allowed on locator preview');
+    if (accepted) assert.match(await page.getByTestId('invite-preview').innerText(),/不验证房主身份/);
+    await page.getByTestId('invite-dismiss').click();
+    await page.getByTestId('discover').waitFor();
+    assert.deepEqual(calls,[]);
+    await clean();
+  }
+  console.log('PASS short address is optional, fixed RFC1918 and inert before opt-in');
 } finally { await browser.close(); }

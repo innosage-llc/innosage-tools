@@ -15,7 +15,7 @@ if (!stdin.isTTY) {
   process.exit(1);
 }
 
-console.log('SideSend · 桌边传 LAN 房主 v0.3.3（测试）');
+console.log('SideSend · 桌边传 LAN 房主 v0.3.4（测试）');
 const link = pickLanLink(networkInterfaces(), process.platform);
 if (link.issue) {
   console.error(link.issue === 'ambiguous' ? '发现多个可用网络接口，未自动开房。请用只有一个局域网接口的房主电脑。'
@@ -23,7 +23,7 @@ if (link.issue) {
   process.exit(1);
 }
 const life = 30 * 60 * 1000;
-const room = createRoom({ sameSubnet: link.sameSubnet, validateSdp: validSdp, life, inviteAddress: link.address, forward: true });
+const room = createRoom({ sameSubnet: link.sameSubnet, validateSdp: validSdp, life, inviteAddress: link.address, forward: true, short: true });
 let stop;
 let deadline;
 let tick;
