@@ -1,6 +1,6 @@
 import { validateBrowserMetadata, validateSourceSize, type BrowserVideoMetadata } from './video-scissors';
 
-const DECODE_ERROR = 'This browser could not decode the MP4 video. Try a current desktop Chrome with HEVC support, or choose a browser-playable MP4. The file may also be damaged.';
+const DECODE_ERROR = 'This browser cannot preview this MP4 or MOV. Try an H.264 video with AAC audio from the original export. HEVC preview requires browser support; the file may also be damaged.';
 
 // Every operation owns its video and URL. Nothing is uploaded or retained after
 // completion, timeout, cancellation or source replacement.
@@ -9,7 +9,7 @@ async function withNativeVideo<T>(file: File, signal: AbortSignal, run: (video: 
   validateSourceSize(file.size);
   const header = new Uint8Array(await file.slice(0, 12).arrayBuffer());
   signal.throwIfAborted();
-  if (String.fromCharCode(...header.slice(4, 8)) !== 'ftyp') throw new Error('Choose a valid MP4 video. This file has no MP4 container header.');
+  if (String.fromCharCode(...header.slice(4, 8)) !== 'ftyp') throw new Error('Choose a valid MP4 or MOV video. This file has no supported container header.');
   const bounded = AbortSignal.any([signal, AbortSignal.timeout(20_000)]);
   const video = document.createElement('video');
   video.preload = 'auto'; video.muted = true; video.playsInline = true;
@@ -20,7 +20,7 @@ async function withNativeVideo<T>(file: File, signal: AbortSignal, run: (video: 
     return await run(video, bounded);
   } catch (error) {
     signal.throwIfAborted();
-    if (bounded.aborted) throw new Error('Local video decoding timed out. Try again or choose another browser-playable MP4.');
+    if (bounded.aborted) throw new Error('Local video decoding timed out. Try again or choose another browser-playable MP4 or MOV.');
     throw error;
   } finally {
     video.pause(); video.removeAttribute('src'); video.load();

@@ -55,6 +55,7 @@ export interface VideoMetadata {
   framesPerSecond: number | null;
   videoCodec: string | null;
   audioCodec: string | null;
+  container?: 'quicktime';
 }
 
 function parseClock(value: string): number | null {
@@ -67,13 +68,16 @@ function parseClock(value: string): number | null {
 // Processor loading or infrastructure failures keep their actionable error.
 export class VideoInspectionError extends Error {}
 
+const EDITABLE_MOV_PCM = /^(?:pcm_s16le|pcm_s16be)$/;
+const EDITABLE_CODECS = 'Use H.264 video and AAC audio (or 16-bit PCM audio in MOV) to cut or mute.';
+
 export function parseFfmpegMetadata(log: string): VideoMetadata {
   // The zero-frame inspection also reports its null output codecs. Only the
   // input section describes the selected media.
   log = log.split(/\n\s*(?:Stream mapping:|Output #)/, 1)[0];
   const inputLine = log.split('\n').find((line) => /^\s*Input #0,/.test(line));
   if (!inputLine || !/^\s*Input #0,\s*(?:mov,mp4|mp4|mov)(?:,|\s)/i.test(inputLine)) {
-    throw new VideoInspectionError('The selected file is not a supported MP4 video or is corrupt.');
+    throw new VideoInspectionError('The selected file is not a supported MP4 or MOV video or is corrupt.');
   }
   const durationMatch = /Duration:\s*(\d+:\d{2}:\d{2}(?:\.\d+)?)/.exec(log);
   // Match actual input stream headers, not metadata tags containing codec words.
@@ -84,14 +88,25 @@ export function parseFfmpegMetadata(log: string): VideoMetadata {
   const audioLines = streamLines.filter((line) => /\bAudio:/.test(line));
   const videoLine = videoLines[0];
   const audioLine = audioLines[0];
-  if (!videoLine || videoLines.some((line) => !/Video:\s*h264\b/i.test(line)) || !audioLine || audioLines.some((line) => !/Audio:\s*aac\b/i.test(line))) {
-    throw new VideoInspectionError('The selected file is not a supported MP4 video or is corrupt.');
+  // FFmpeg reports one demuxer for MP4 and MOV. Only allow PCM editing when
+  // the input format metadata reports the QuickTime brand, not from a filename
+  // or a stream tag. Keep the MP4 codec and multi-track guards unchanged.
+  const formatMetadata = log.split(/\n\s*Stream #0:/, 1)[0];
+  const quicktime = /^\s*major_brand\s*:\s*qt\s*$/im.test(formatMetadata);
+  const readAudioCodec = (line: string) => /\bAudio:\s*(\w+)/i.exec(line)?.[1].toLowerCase();
+  const audioCodec = audioLine && readAudioCodec(audioLine);
+  if (!videoLine || videoLines.some((line) => !/Video:\s*h264\b/i.test(line)) || !audioCodec ||
+    audioLines.some(line => {
+      const codec = readAudioCodec(line);
+      return codec !== 'aac' && !(quicktime && codec && EDITABLE_MOV_PCM.test(codec));
+    })) {
+    throw new VideoInspectionError(`The selected file is not a supported MP4 or MOV for editing. ${EDITABLE_CODECS}`);
   }
   const dimensions = videoLine && /(?:^|\s)(\d{2,5})x(\d{2,5})(?:\s|,|$)/.exec(videoLine);
   const frameRate = videoLine && /(?:^|\s)(\d+(?:\.\d+)?)\s+fps\b/.exec(videoLine);
   const duration = durationMatch ? parseClock(durationMatch[1]) : null;
   if (!duration || !dimensions || !frameRate) {
-    throw new VideoInspectionError('The selected file is not a supported MP4 video or is corrupt.');
+    throw new VideoInspectionError('The selected file is not a supported MP4 or MOV video or is corrupt.');
   }
   return {
     duration,
@@ -99,11 +114,12 @@ export function parseFfmpegMetadata(log: string): VideoMetadata {
     height: Number(dimensions[2]),
     framesPerSecond: Number(frameRate[1]),
     videoCodec: 'h264',
-    audioCodec: 'aac',
+    audioCodec,
+    ...(quicktime ? { container: 'quicktime' as const } : {}),
   };
 }
 
-export const FRAME_ONLY_MESSAGE = 'Frame-only: PNG extraction works locally. MP4 Cut requires H.264/AAC, ≤1080p and ≤30 fps.';
+export const FRAME_ONLY_MESSAGE = 'Frame-only: PNG extraction works locally. To cut or mute, use H.264 video with AAC (or 16-bit PCM in MOV), ≤1080p and ≤30 fps.';
 
 export interface VideoScissorsSnapshot {
   frameOnly: boolean;
@@ -148,6 +164,7 @@ export interface VideoScissorsRenderer {
     onProgress: (progress: number) => void,
     cover?: { presetId: CoverPresetId; metadata: VideoMetadata },
     mute?: AudioMute,
+    metadata?: VideoMetadata,
   ): Promise<Blob>;
 }
 
@@ -160,16 +177,16 @@ export interface VideoScissorsControllerOptions {
 export function validateSourceSize(bytes: number): void {
   if (!Number.isFinite(bytes) || bytes < 0) throw new Error('The selected file has an invalid size.');
   if (bytes > VIDEO_SCISSORS_LIMITS.maxSourceBytes) {
-    throw new Error('Choose an MP4 file no larger than 100,000,000 bytes.');
+    throw new Error('Choose an MP4 or MOV file no larger than 100,000,000 bytes.');
   }
 }
 
 export function validateMetadata(metadata: VideoMetadata): void {
   if (!Number.isFinite(metadata.duration) || metadata.duration <= 0) {
-    throw new Error('The MP4 duration could not be read. Check that the file is not corrupt.');
+    throw new Error('The video duration could not be read. Check that the file is not corrupt.');
   }
   if (metadata.duration > VIDEO_SCISSORS_LIMITS.maxDurationSeconds) {
-    throw new Error('Choose an MP4 video no longer than 300 seconds.');
+    throw new Error('Choose an MP4 or MOV video no longer than 300 seconds.');
   }
   if (!Number.isInteger(metadata.width) || !Number.isInteger(metadata.height) || metadata.width <= 0 || metadata.height <= 0) {
     throw new Error('The video dimensions could not be read. Check that the file is not corrupt.');
@@ -180,14 +197,14 @@ export function validateMetadata(metadata: VideoMetadata): void {
   if (metadata.framesPerSecond === null || !Number.isFinite(metadata.framesPerSecond) || metadata.framesPerSecond <= 0 || metadata.framesPerSecond > VIDEO_SCISSORS_LIMITS.maxFramesPerSecond) {
     throw new Error('Choose a video recorded at no more than 30 frames per second.');
   }
-  if (metadata.videoCodec !== 'h264' || metadata.audioCodec !== 'aac') {
-    throw new Error('Only MP4 files with H.264 video and AAC audio are supported.');
-  }
+  const editableAudio = metadata.audioCodec === 'aac' ||
+    (metadata.container === 'quicktime' && metadata.audioCodec && EDITABLE_MOV_PCM.test(metadata.audioCodec));
+  if (metadata.videoCodec !== 'h264' || !editableAudio) throw new Error(EDITABLE_CODECS);
 }
 
 export function validateBrowserMetadata(metadata: BrowserVideoMetadata): void {
   if (!Number.isFinite(metadata.duration) || metadata.duration <= 0 || metadata.duration > VIDEO_SCISSORS_LIMITS.maxDurationSeconds) {
-    throw new Error('Choose a browser-playable MP4 with a finite duration of up to 300 seconds.');
+    throw new Error('Choose a browser-playable MP4 or MOV with a finite duration of up to 300 seconds.');
   }
   if (!Number.isInteger(metadata.width) || !Number.isInteger(metadata.height) || metadata.width <= 0 || metadata.height <= 0 ||
     metadata.width > VIDEO_SCISSORS_LIMITS.maxFrameDimension || metadata.height > VIDEO_SCISSORS_LIMITS.maxFrameDimension ||
@@ -507,7 +524,7 @@ export class VideoScissorsController {
 
   createDownload(): { blob: Blob; fileName: string } | null {
     if (!this.outputBlob || !this.snapshot.hasOutput || this.snapshot.audioPending) return null;
-    const baseName = (this.snapshot.fileName ?? 'video').replace(/\.mp4$/i, '') || 'video';
+    const baseName = (this.snapshot.fileName ?? 'video').replace(/\.(?:mp4|mov)$/i, '') || 'video';
     const suffix = this.latestMute === 'all' || this.latestMute.length ? 'muted' : 'cut';
     return { blob: this.outputBlob, fileName: `${baseName}-${suffix}.mp4` };
   }
@@ -565,7 +582,7 @@ export class VideoScissorsController {
       }
       this.active = null;
       this.operationStatuses.set(id, abort.signal.aborted ? 'cancelled' : 'failed');
-      this.snapshot = { ...this.snapshot, version: this.snapshot.version + 1, duration: 0, busy: false, status: '', error: abort.signal.aborted ? 'Video inspection was cancelled.' : this.message(error, 'The selected file is not a supported MP4 video.') };
+      this.snapshot = { ...this.snapshot, version: this.snapshot.version + 1, duration: 0, busy: false, status: '', error: abort.signal.aborted ? 'Video inspection was cancelled.' : this.message(error, 'The selected file is not a supported MP4 or MOV video.') };
       this.publish();
     }
   }
@@ -577,7 +594,7 @@ export class VideoScissorsController {
         if (!this.isActive(id, generation) || !Number.isFinite(progress)) return;
         this.snapshot = { ...this.snapshot, progress: Math.max(0, Math.min(99, Math.round(progress))) };
         this.publish();
-      }, presetId ? { presetId, metadata: this.metadata! } : undefined, mute);
+      }, presetId ? { presetId, metadata: this.metadata! } : undefined, mute, this.metadata!);
       if (!this.isActive(id, generation) || abort.signal.aborted) {
         if (this.operationStatuses.get(id) === 'running') this.operationStatuses.set(id, 'stale');
         return;

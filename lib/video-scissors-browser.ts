@@ -42,11 +42,11 @@ export const videoScissorsRenderer: VideoScissorsRenderer = {
       const code = await ffmpeg.exec(['-hide_banner', '-i', PROBE_INPUT, '-map', '0:V:0', '-map', '0:a:0', '-t', '0', '-f', 'null', '-'], -1, { signal });
       const parsed = parseFfmpegMetadata(logs.join('\n'));
       // ffmpeg may return a non-zero status for a zero-frame null output; input metadata is still parsed and validated.
-      if (code !== 0 && parsed.duration <= 0) throw new Error('The selected file is not a supported MP4 video or is corrupt.');
+      if (code !== 0 && parsed.duration <= 0) throw new Error('The selected file is not a supported MP4 or MOV video or is corrupt.');
       return parsed;
     });
   },
-  render(file, clips, signal, onProgress, cover, mute = []) {
+  render(file, clips, signal, onProgress, cover, mute = [], metadata) {
     return withFfmpeg(signal, async (ffmpeg) => {
       await writeSource(ffmpeg, file, signal);
       const width = cover ? Math.floor(cover.metadata.width / 2) * 2 : 0;
@@ -68,7 +68,7 @@ export const videoScissorsRenderer: VideoScissorsRenderer = {
           '-c:a', 'aac',
         ] : [
           '-map', '0:V:0', '-map', '0:a:0', '-c:v', 'copy',
-          ...(mute === 'all' || mute.length ? ['-af', sourceAudioFilter(mute), '-c:a', 'aac'] : ['-c:a', 'copy']),
+          ...(mute === 'all' || mute.length ? ['-af', sourceAudioFilter(mute), '-c:a', 'aac'] : ['-c:a', metadata?.audioCodec?.startsWith('pcm_') ? 'aac' : 'copy']),
         ];
         const code = await ffmpeg.exec([
           '-hide_banner', '-i', PROBE_INPUT,

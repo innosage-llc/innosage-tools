@@ -165,6 +165,37 @@ test('attached pictures before or after the primary stream do not become the vid
   }
 });
 
+test('QuickTime MOV brand qualifies H.264 + 16-bit PCM, without loosening MP4 or HEVC editing', () => {
+  const makeLog = (brand: string, video: string, audio: string) => [
+    "Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'source.mp4':",
+    '  Metadata:',
+    `    major_brand     : ${brand}`,
+    '  Duration: 00:00:06.00, start: 0.000000',
+    `    Stream #0:0: Video: ${video}, yuv420p, 320x240, 24 fps`,
+    `    Stream #0:1: Audio: ${audio}, 48000 Hz, stereo`,
+  ].join('\n');
+  for (const audioCodec of ['aac', 'pcm_s16le','pcm_s16be']) {
+    const mov = parseFfmpegMetadata(makeLog('qt  ', 'h264', audioCodec));
+    assert.deepEqual(mov, {container:'quicktime', duration:6, width:320, height:240, framesPerSecond:24, videoCodec:'h264', audioCodec});
+    validateMetadata(mov);
+  }
+  assert.throws(() => parseFfmpegMetadata(makeLog('isom','h264','pcm_s16le')), /16-bit PCM audio in MOV/);
+  assert.throws(() => parseFfmpegMetadata(makeLog('qt  ','h264','pcm_s24le')), /16-bit PCM audio in MOV/);
+  assert.throws(() => parseFfmpegMetadata(makeLog('qt  ','hevc','aac')), /H.264 video/);
+});
+
+test('export replaces the original MOV suffix with muted MP4', async () => {
+  const {controller}=harness();
+  await controller.selectSource(file('camera.MOV'));
+  const {sourceGeneration,version}=controller.getSnapshot();
+  controller.setMute('all');
+  const now=controller.getSnapshot();
+  assert.equal(now.sourceGeneration,sourceGeneration);
+  assert.ok(now.version > version);
+  await controller.cut({operationId:'mute-mov',sourceGeneration,version:now.version});
+  assert.equal(controller.createDownload()?.fileName,'camera-muted.mp4');
+});
+
 test('clip validation keeps original-relative order and enforces every range and output bound', () => {
   const clips = [{ start: 20, end: 25 }, { start: 2, end: 8 }];
   validateVideoClips(clips, 300);
@@ -450,7 +481,7 @@ test('browser-decoded portrait 2160×3842 is Frame-only; Cut/cover/segments rema
   await h.controller.selectSource(file());
   assert.equal(h.controller.getSnapshot().frameOnly, true);
   assert.equal(h.controller.getSnapshot().canCut, false);
-  assert.match(h.controller.getSnapshot().status, /Frame-only.*PNG.*H.264\/AAC/);
+  assert.match(h.controller.getSnapshot().status, /Frame-only.*PNG.*H.264 video with AAC/);
   assert.equal(h.controller.setSegments([{ start: 0, end: 1 }]), false);
   await h.controller.cut(command(h.controller, 'blocked-cut'));
   await h.controller.applyCoverPreset(command(h.controller, 'blocked-cover'), 'sage-mist');

@@ -1,7 +1,7 @@
 # Video Scissors local processing
 
-Video Scissors inspects and processes a user-selected MP4 entirely in the
-browser. The source is never modified. Clip intervals remain relative to the
+Video Scissors inspects and processes a user-selected MP4 or MOV entirely in the
+browser. The source is never modified. Supported edits use H.264 video with AAC audio, or QuickTime MOV with 16-bit PCM audio (signed little/big endian); exports remain MP4. Preview/PNG can fall back to the browser decoder for HEVC and other browser-playable MP4/MOV sources, but format alone does not unlock cut or mute. Clip intervals remain relative to the
 original source and are concatenated in the listed order. Cuts re-encode H.264/AAC.
 Audio-only edits copy the primary video packets and encode modified audio as
 AAC, which is lossy. The page does not send media to an
@@ -32,7 +32,8 @@ See [frame export, timing and MCP-D qualification](video-scissors-frames.md).
   silence, never restore it implicitly. Check `status` until completed; the user
   previews and downloads locally. Audio mode is shared, not local mask values.
   Old tool catalogs and the ordinary static site do not provide agent control.
-- Reproduce: after build, run `npm --prefix workers/video-scissors-mcp run test:d:browser`.
+- For original MOV picker, edit-list delay, PCM-to-AAC and MP4 regressions, run `node scripts/video-scissors-mov.e2e.mjs` after `npm run build` on Mac with Chrome, `ffmpeg`, and `ffprobe`. It generates its own fixtures and leaves the source originals untouched.
+- Reproduce the local agent flow: after build, run `npm --prefix workers/video-scissors-mcp run test:d:browser`.
   The synthetic local Worker/Chrome fixture checks consent, discovery, queue,
   control-only transport, FFmpeg.wasm renders, decoded PCM, unchanged video
   packet hashes (audio-only), undo, and revocation. This is not live deployment.

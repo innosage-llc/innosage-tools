@@ -2,6 +2,7 @@
 
 import { useRef, useState } from 'react';
 import { MAX_MUTE_RANGES, type AudioMute } from '@/lib/video-scissors-audio';
+import { FRAME_ONLY_MESSAGE } from '@/lib/video-scissors';
 import { ToolsLayout } from '@/components/ToolsLayout';
 import {
   Scissors,
@@ -148,7 +149,7 @@ export default function VideoScissorsView({
             Video Scissors
           </h1>
           <p className="text-base text-zinc-600">
-            Cut clips or mute all or part of an MP4. Source and output never leave your browser.
+            Cut clips or mute all or part of an MP4 or MOV. Source and output never leave your browser.
           </p>
         </div>
 
@@ -192,7 +193,7 @@ export default function VideoScissorsView({
             <input
               id="video-scissors-upload"
               type="file"
-              accept=".mp4,video/mp4"
+              accept=".mp4,.mov,video/mp4,video/quicktime"
               disabled={busy}
               onChange={(e) => {
                 const file = e.target.files?.[0];
@@ -224,7 +225,7 @@ export default function VideoScissorsView({
                     <p className="text-xs text-zinc-500">
                       {busy
                         ? 'Processing video in browser...'
-                        : 'Click to select a different MP4 video'}
+                        : 'Click to select a different MP4 or MOV video'}
                     </p>
                   </div>
                 </>
@@ -234,9 +235,9 @@ export default function VideoScissorsView({
                     <Upload size={24} />
                   </div>
                   <div className="space-y-1">
-                    <p className="font-semibold text-zinc-900">Choose MP4 video</p>
+                    <p className="font-semibold text-zinc-900">Choose MP4 or MOV</p>
                     <p className="text-xs text-zinc-500">
-                      Click to select an MP4 file for local PNG capture or Cut
+                      Click to select an MP4 or MOV file for local PNG capture or Cut
                     </p>
                   </div>
                 </>
@@ -260,7 +261,7 @@ export default function VideoScissorsView({
             </div>
           </div>
 
-          {frameOnly && <p className="rounded-xl border border-orange-200 bg-orange-50 p-4 text-sm text-orange-900">Frame-only: PNG extraction works locally. MP4 Cut requires H.264/AAC, ≤1080p and ≤30 fps.</p>}
+          {frameOnly && <p className="rounded-xl border border-orange-200 bg-orange-50 p-4 text-sm text-orange-900">{FRAME_ONLY_MESSAGE}</p>}
 
           {/* Step 2: Video Preview */}
           <div className="space-y-4 pt-4 border-t border-zinc-200">
@@ -302,7 +303,7 @@ export default function VideoScissorsView({
                   <Film className="w-12 h-12 mb-3 text-zinc-600 stroke-[1.5]" />
                   <p className="text-sm font-medium text-zinc-200">No video loaded</p>
                   <p className="text-xs text-zinc-400 mt-1 max-w-sm">
-                    Select an MP4 file above to preview source footage or inspect your cut result.
+                    Select an MP4 or MOV file above to preview source footage or inspect your cut result.
                   </p>
                   <video controls preload="metadata" className="hidden" aria-label="Empty video preview" />
                 </div>
@@ -679,7 +680,7 @@ export default function VideoScissorsView({
                 <Film className="w-4 h-4 text-zinc-500 shrink-0 mt-0.5" />
                 <div>
                   <strong className="text-zinc-900">Supported Input:</strong>{' '}
-                  PNG: browser-playable MP4, including HEVC when supported by your browser. Cut or mute: H.264 video and AAC audio.
+                  PNG: browser-playable MP4 or MOV, including HEVC when supported. Cut or mute: H.264 video with AAC (or 16-bit PCM audio in MOV).
                 </div>
               </div>
 
