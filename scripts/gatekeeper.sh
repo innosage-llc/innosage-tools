@@ -74,6 +74,7 @@ npm run build
 echo "🔎 Verifying the exported /tools SEO contract..."
 npm run test:seo
 echo "🔎 Checking consented local-only SideSend forwarding in Chromium..."
+node --test scripts/sidesend-relay-recovery.test.mjs
 node scripts/sidesend-forward-ui.mjs
 node scripts/sidesend-lan-ui.mjs
 echo "🔎 Checking shipped Tools privacy in a browser..."

@@ -1,6 +1,6 @@
-/* Exported-browser integration; only fixture RTC is forced to fail.
- * Production room, encrypted protocols, OPFS and download run unchanged.
- * HTTP is confined to loopback; no DNS, hosted requests or LNA/ICE claims. */
+/* Exported-browser integration with real local host and no usable RTC.
+ * Encrypted protocols, receiver consent, same-room recovery and download run unchanged.
+ * HTTP is confined to loopback; no DNS, hosted requests or LNA claims. */
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
@@ -9,7 +9,6 @@ import http from 'node:http';
 import { extname, resolve } from 'node:path';
 import { chromium } from 'playwright';
 import { createRoom, HOST } from '../extensions/sidesend-lan-host/room.mjs';
-import { validSdp } from '../lib/sidesend-sdp.mjs';
 
 const origin = 'https://staging.innosage-tools.pages.dev';
 const pageUrl = origin + '/tools/sidesend';
@@ -22,47 +21,11 @@ const mime = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript',
   '.woff2': 'font/woff2', '.png': 'image/png', '.svg': 'image/svg+xml', '.ico':'image/x-icon',
 };
-const offerSdp = [
-  'v=0','o=- 123456 2 IN IP4 127.0.0.1','s=-','t=0 0','a=group:BUNDLE 0',
-  'm=application 9 UDP/DTLS/SCTP webrtc-datachannel','c=IN IP4 0.0.0.0',
-  'a=candidate:1 1 udp 2113937151 192.168.1.2 51523 typ host',
-  'a=ice-ufrag:ABCD','a=ice-pwd:abcdefghijklmnopqrstuvwx',
-  'a=fingerprint:sha-256 '+'AB:'.repeat(31)+'AA','a=setup:actpass','a=mid:0','a=sctp-port:5000','',
-].join('\r\n');
-
-function installFailingRtc(sdp) {
-  const evidence = window.__fixtureRtc = { offers: 0, answers: 0, remote: 0, failed: 0 };
+function installHostOnlyFixture() {
   const query = navigator.permissions.query.bind(navigator.permissions);
   navigator.permissions.query = descriptor => descriptor.name === 'local-network'
     ? Promise.resolve(Object.assign(new EventTarget(), { state: 'granted' })) : query(descriptor);
-  window.RTCPeerConnection = class extends EventTarget {
-    iceGatheringState = 'complete';
-    connectionState = 'new';
-    constructor(options) {
-      super();
-      if (options.iceServers.length !== 0) throw new Error('Fixture must not configure ICE servers');
-    }
-    createDataChannel(label) { return { label, ordered: true, close() {} }; }
-    async createOffer() { evidence.offers++; return { type: 'offer', sdp }; }
-    async createAnswer() { evidence.answers++; return { type: 'answer', sdp: sdp.replace('actpass', 'active') }; }
-    async setLocalDescription(description) {
-      this.localDescription = description;
-      if (description.type === 'answer') this.failAfter(3100);
-    }
-    async setRemoteDescription(description) {
-      evidence.remote++;
-      if (description.type === 'answer') this.failAfter(100);
-    }
-    failAfter(delay) {
-      this.timer = setTimeout(() => {
-        if (this.connectionState === 'closed') return;
-        this.connectionState = 'failed';
-        evidence.failed++;
-        this.onconnectionstatechange();
-      }, delay);
-    }
-    close() { this.connectionState = 'closed'; clearTimeout(this.timer); }
-  };
+  Object.defineProperty(window, 'RTCPeerConnection', { value: undefined });
 }
 
 function loopback(port, path, method, incoming, body) {
@@ -84,7 +47,6 @@ function loopback(port, path, method, incoming, body) {
   });
 }
 
-assert.equal(validSdp(offerSdp), true, 'Use valid synthetic RTC signaling');
 const fixtureName = 'private-fixture-' + randomBytes(8).toString('hex') + '.bin';
 const data = randomBytes(chunk + 4097);
 const marker = 'synthetic-unencrypted-marker-' + randomBytes(8).toString('hex');
@@ -92,6 +54,20 @@ data.write(marker, 99);
 const prohibited = [marker, fixtureName, hash(data)].map(value => Buffer.from(value));
 const traffic = { binary: [], requests: 0, forbidden: 0, failure: [] };
 let accepted = false;
+let lostRequest = null;
+let armDrop = false;
+let retriedBody = null;
+let dropBeforeHost = false;
+let unblockRetry;
+let waitToResume;
+function armRecovery(beforeHost = false) {
+  lostRequest = null;
+  retriedBody = null;
+  dropBeforeHost = beforeHost;
+  waitToResume = new Promise(resolve => { unblockRetry = resolve; });
+  armDrop = true;
+}
+
 
 function inspectWire(body) {
   if (!body) return;
@@ -99,9 +75,11 @@ function inspectWire(body) {
 }
 
 const room = createRoom({
-  forward: true, validateSdp: validSdp, sameSubnet: ip => ip === '127.0.0.1', life: 60_000,
+  forward: true, hostOnly: true, sameSubnet: ip => ip === '127.0.0.1', life: 60_000,
 });
 let browser;
+let port;
+let intentionalClose = false;
 const watchdog = setTimeout(() => {
   process.stderr.write('SideSend loopback fixture exceeded 55 seconds\n');
   room.close();
@@ -112,7 +90,7 @@ async function makeGuest(role, width) {
   const context = await browser.newContext({
     acceptDownloads: true, serviceWorkers: 'block', viewport: {width, height: 840},
   });
-  await context.addInitScript(installFailingRtc, offerSdp);
+  await context.addInitScript(installHostOnlyFixture);
   const page = await context.newPage();
   page.setDefaultTimeout(timeout);
   page.on('websocket', () => traffic.forbidden++);
@@ -140,9 +118,36 @@ async function makeGuest(role, width) {
         }
         traffic.requests++;
         const sample = frame ? traffic.binary.at(-1) : null;
-        const { response, bytes } = await loopback(room.server.address().port, pathname, method, headers, body);
+        const recoverPoll = role === 'receiver' && method === 'POST' && pathname === '/v1/session';
+        if (recoverPoll && armDrop && !lostRequest && dropBeforeHost) {
+          lostRequest = { body, bytes: null };
+          return await route.abort('connectionreset');
+        }
+        let replied;
+        try { replied = await loopback(port, pathname, method, headers, body); }
+        catch (error) {
+          if (intentionalClose && ['ECONNREFUSED','ECONNRESET'].includes(error?.code)) {
+            return await route.abort('connectionreset');
+          }
+          throw error;
+        }
+        const { response, bytes } = replied;
         assert.equal(response.statusCode, 200, 'Real local host accepted fixture request');
         inspectWire(bytes);
+        // Drop one control read's answer only after the real host consumed the poll.
+        // With no client mutation in flight, the next POST must retry identical bytes.
+        if (recoverPoll) {
+          if (armDrop && !lostRequest) {
+            lostRequest = { body, bytes };
+            return await route.abort('connectionreset');
+          }
+          if (lostRequest && !retriedBody) {
+            assert.deepEqual(body, lostRequest.body, 'Recovery reuses the exact encrypted poll, not a new admission or mutation');
+            if (lostRequest.bytes) assert.deepEqual(bytes, lostRequest.bytes, 'Host returns the same encrypted answer to the repeated poll');
+            retriedBody = body;
+            await waitToResume;
+          }
+        }
         if (sample) sample.outcome = JSON.parse(bytes.toString()).t;
         const relevant = ['access-control-allow-origin', 'access-control-allow-methods', 'access-control-allow-headers',
           'cache-control', 'content-type', 'vary'];
@@ -185,30 +190,29 @@ async function confirmLeave(guest, action) {
 try {
   room.server.listen(0, '127.0.0.1');
   await once(room.server, 'listening');
+  port = room.server.address().port;
   browser = await chromium.launch({ timeout });
   const [sender, receiver] = await Promise.all([makeGuest('sender', 1100),makeGuest('receiver', 390)]);
   assert.equal(traffic.requests, 0, 'No local HTTP before the user chooses to join');
   assert.equal(await sender.getByTestId('forward-opt-in').count(), 0);
   await sender.getByTestId('discover').click();
   await sender.locator('[data-testid=sidesend][data-phase=joined]').waitFor();
-  assert.equal(await sender.getByTestId('forward-opt-in').count(), 0, 'No fallback with only one participant');
+  assert.equal(await sender.getByTestId('forward-files').count(), 0, 'A single member cannot send a file alone');
   await receiver.getByTestId('discover').click();
   for (const guest of [sender, receiver]) {
-    await guest.getByTestId('sidesend-notice').filter({hasText:'D4'}).waitFor();
-    await guest.getByTestId('forward-peer').waitFor();
+    await guest.getByTestId('forward-peer').waitFor({ timeout: 4000 });
     assert.equal(await guest.getByTestId('forward-peer').count(), 1);
     assert.equal(await guest.getByTestId('peer').count(), 0);
-    assert.equal(await guest.getByTestId('forward-files').count(), 0);
+    assert.equal(await guest.getByTestId('forward-opt-in').count(), 0);
+    assert.equal(await guest.getByTestId('forward-files').count(), 1);
+    assert.equal(await guest.evaluate(() => typeof RTCPeerConnection), 'undefined');
   }
-  const rtc = await Promise.all([sender,receiver].map(p => p.evaluate(() => window.__fixtureRtc)));
-  assert.deepEqual(rtc, [{ offers:0, answers:1, remote:1, failed:1 }, { offers:1, answers:0, remote:1, failed:1 }]);
-  assert.deepEqual(traffic.binary, [], 'D4 is not permission to send');
+  assert.deepEqual(traffic.binary, [], 'Room membership is not permission to send');
 
   async function offer() {
-    await sender.getByTestId('forward-opt-in').click();
     await sender.getByTestId('forward-files').waitFor({state:'attached'});
     assert.equal(await receiver.getByTestId('forward-offer').filter({ has: receiver.getByTestId('forward-accept') }).count(), 0);
-    assert.deepEqual(traffic.binary, [], 'Opt-in is not a payload request');
+    assert.deepEqual(traffic.binary, [], 'Showing a file picker is not a payload request');
     await sender.getByTestId('forward-files').setInputFiles({ name: fixtureName, mimeType:'application/octet-stream', buffer: data });
     const pending = receiver.locator('[data-testid=forward-offer][data-status=offered]');
     await pending.waitFor();
@@ -229,6 +233,26 @@ try {
   assert.deepEqual(traffic.binary, [], 'Rejected offer cannot send any payload');
   assert.equal(await receiver.getByTestId('forward-save').count(), 0);
 
+  const interrupted = await offer();
+  const original = await receiver.getByTestId('self').innerText();
+  armRecovery();
+  await receiver.locator('[data-testid=sidesend][data-phase=reconnecting]').waitFor({timeout:7500});
+  const recoveringAt = performance.now();
+  try {
+    const picker = receiver.getByTestId('forward-files');
+    if (await picker.count()) assert.ok(await picker.isDisabled());
+    assert.equal(await interrupted.getByTestId('forward-accept').count(), 0);
+    assert.deepEqual(traffic.binary, [], 'An interrupted pending offer sends zero payload');
+    assert.equal(await receiver.getByTestId('forward-save').count(), 0);
+  } finally { unblockRetry(); }
+  await receiver.locator('[data-testid=sidesend][data-phase=joined]').waitFor({timeout:12000});
+  assert.ok(performance.now() - recoveringAt < 12000);
+  assert.ok(retriedBody, 'The real room accepted the byte-identical retry');
+  assert.equal(await receiver.getByTestId('self').innerText(), original, 'Same admitted member reconnected');
+  await receiver.locator('[data-testid=forward-offer][data-status=failed]').waitFor();
+  await sender.waitForFunction(() =>
+    document.querySelectorAll('[data-testid=forward-transfer][data-status=declined],[data-testid=forward-transfer][data-status=failed]').length === 2);
+  assert.deepEqual(traffic.binary, [], 'Recovery does not automatically resend');
   const incoming = await offer();
   const accept = incoming.getByTestId('forward-accept');
   await accept.waitFor({state:'visible'});
@@ -260,11 +284,42 @@ try {
   assert.ok(pulls.every(f => f.bytes === 0));
   assert.equal(traffic.forbidden, 0, 'No HTTP/WebSocket outside static export or exact LAN endpoints');
   assert.deepEqual(traffic.failure, [], 'Loopback HTTP and Chromium feedback without errors');
-  await confirmLeave(receiver, 'accept');
-  await receiver.locator('[data-testid=sidesend][data-phase=idle]').waitFor();
-  assert.equal(await receiver.getByTestId('forward-save').count(), 0);
-  await sender.getByTestId('leave').click();
-  console.log('PASS SideSend exported Chromium + real loopback host: forced D4 on two guests, explicit opt-in, no rejected/pre-accept payload,', data.length, 'verified bytes (SHA-256 match), no external route');
+
+  // Lose a second authenticated room poll before the host sees it. Reconnection
+  // must not duplicate data or throw away a previously verified download.
+  const frameCount = traffic.binary.length;
+  armRecovery(true);
+  await receiver.locator('[data-testid=sidesend][data-phase=reconnecting]').waitFor({timeout:7500});
+  try {
+    assert.equal(await receiver.getByTestId('forward-save').count(), 1);
+    assert.match(await save.getAttribute('href'), /^blob:https:/);
+  } finally { unblockRetry(); }
+  await receiver.locator('[data-testid=sidesend][data-phase=joined]').waitFor({timeout:12000});
+  assert.ok(retriedBody);
+  assert.equal(await receiver.getByTestId('self').innerText(), original);
+  const [retained] = await Promise.all([receiver.waitForEvent('download',{timeout}),save.click()]);
+  assert.equal(hash(await readFile(await retained.path())), hash(data));
+  assert.equal(traffic.binary.length, frameCount, 'Reconnecting and saving locally do not resend file frames');
+  assert.deepEqual(traffic.failure, []);
+  // Terminate the actual loopback helper. Allow bounded refused polls while
+  // the UI recovers, but Save must then work entirely in the browser.
+  intentionalClose = true;
+  room.close();
+  await receiver.locator('[data-testid=sidesend][data-phase=closed]').waitFor({timeout:14000});
+  assert.equal(await receiver.getByTestId('forward-peer').count(), 0);
+  assert.equal(await receiver.getByTestId('forward-files').count(), 0);
+  assert.equal(await receiver.getByTestId('forward-accept').count(), 0);
+  await sender.locator('[data-testid=sidesend][data-phase=closed]').waitFor({timeout:14000});
+  const requestsAfterClose = traffic.requests;
+  const [afterClose] = await Promise.all([receiver.waitForEvent('download',{timeout}),save.click()]);
+  assert.equal(afterClose.suggestedFilename(), fixtureName);
+  assert.equal(hash(await readFile(await afterClose.path())), hash(data));
+  await receiver.getByTestId('forward-dismiss').click();
+  await save.waitFor({state:'detached'});
+  assert.equal(traffic.requests, requestsAfterClose, 'Saving and dismissing after permanent room loss must not contact the host');
+  assert.equal(traffic.binary.length, frameCount, 'No host forwarding after permanent room loss');
+  assert.deepEqual(traffic.failure, []);
+  console.log('PASS SideSend exported Chromium + real loopback host: host-only with no RTC, exact same-room poll retry, verified Save after host closed, no interrupted/rejected/pre-accept payload,', data.length, 'verified bytes (SHA-256 match), no external route');
 } catch (error) {
   if (traffic.failure.length) console.error('Fixture checks:', traffic.failure);
   throw error;

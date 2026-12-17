@@ -85,7 +85,11 @@ function runFrame(base) {
   });
   async function dispatch(msg) {
     if (!msg || !Number.isSafeInteger(msg.id)) return;
-    if (msg.t === 'cancel') { active.get(msg.id)?.stop.abort(); return; }
+    if (msg.t === 'cancel') {
+      active.get(msg.id)?.stop.abort();
+      active.delete(msg.id);
+      return;
+    }
     const hello = msg.path === 'hello';
     const forward = msg.path === 'forward';
     const bound = forward ? 140_000 : 12_000;
@@ -98,18 +102,35 @@ function runFrame(base) {
     active.set(msg.id, { stop, forward });
     try {
       const url = base + msg.path;
-      const reply = await fetch(url, {
-        method: hello ? 'GET' : 'POST', mode:'cors', cache:'no-store', credentials:'omit', redirect:'error', referrerPolicy:'no-referrer',
-        ...(hello ? {} : {headers:{'Content-Type':'application/json'}, body:msg.body}),
-        targetAddressSpace:'local', signal:AbortSignal.any([stop.signal,AbortSignal.timeout(hello ? 45_000 : forward ? 5500 : 5000)]),
-      });
-      if (!reply.ok || reply.redirected || reply.url !== url || !reply.body) throw Error('local endpoint');
+      let reply;
+      try {
+        reply = await fetch(url, {
+          method: hello ? 'GET' : 'POST', mode:'cors', cache:'no-store', credentials:'omit', redirect:'error', referrerPolicy:'no-referrer',
+          ...(hello ? {} : {headers:{'Content-Type':'application/json'}, body:msg.body}),
+          targetAddressSpace:'local', signal:AbortSignal.any([stop.signal,AbortSignal.timeout(hello ? 45_000 : forward ? 5500 : 5000)]),
+        });
+      } catch {
+        if (!stop.signal.aborted) port.postMessage({id:msg.id,t:'network'});
+        return;
+      }
+      if (reply.redirected || reply.url !== url || !reply.body) throw Error('local endpoint');
+      if (!reply.ok) {
+        if (reply.status >= 400 && reply.status <= 599) port.postMessage({id:msg.id,t:'status',status:reply.status});
+        else throw Error('local status');
+        return;
+      }
       const reader = reply.body.getReader();
       const buffer = new Uint8Array(hello ? 512 : bound);
       let used = 0;
       try {
         for (;;) {
-          const { value, done } = await reader.read();
+          let part;
+          try { part = await reader.read(); }
+          catch {
+            if (!stop.signal.aborted) port.postMessage({id:msg.id,t:'network'});
+            return;
+          }
+          const { value, done } = part;
           if (done) break;
           if (value.length > buffer.length - used) throw Error('response too large');
           buffer.set(value,used);
