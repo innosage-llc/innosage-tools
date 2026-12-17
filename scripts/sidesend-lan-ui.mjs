@@ -24,7 +24,7 @@ const id = 'c8bc921f-4172-4bc5-84d7-aa69193ff075';
 const fixtureAddress = '192.168.41.21';
 const prodFixtureToken = 'C'.repeat(32);
 let prodFixtureInvite = null;
-const browser = await chromium.launch({ channel: 'chromium' });
+const browser = await chromium.launch();
 
 function syntheticRoom(kind, calls, scopeOrigin = origin) {
   const host = createECDH('prime256v1');
