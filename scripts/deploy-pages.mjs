@@ -137,12 +137,16 @@ export async function verifyRelease(origin, identity, request = fetch) {
     if (attested.sourceRevision !== identity.sourceRevision || attested.version !== identity.version) {
       throw new Error('Asset manifest source does not match the release.');
     }
-    if (attested.files['/tools/sidesend']) for (const bundle of sideSendBundles) {
-      if (!(('/tools/' + bundle) in attested.files)) throw new Error('Missing current SideSend bundle.');
+    const sideSendBridge = '/tools/sidesend-link/bridge-sw.js';
+    if (attested.files['/tools/sidesend']) {
+      for (const bundle of sideSendBundles) {
+        if (!(('/tools/' + bundle) in attested.files)) throw new Error('Missing current SideSend bundle.');
+      }
+      if (!(sideSendBridge in attested.files)) throw new Error('Missing SideSend link bridge.');
     }
     const checks = [];
     for (const [path, digest] of Object.entries(attested.files)) {
-      const asset = path.startsWith('/tools/') && sideSendBundles.has(path.slice(7)) || /^\/tools\/(?:_next\/static|video-scissors\/ffmpeg)\/[\w./-]+$/.test(path);
+      const asset = path === sideSendBridge || path.startsWith('/tools/') && sideSendBundles.has(path.slice(7)) || /^\/tools\/(?:_next\/static|video-scissors\/ffmpeg)\/[\w./-]+$/.test(path);
       const document = /^\/tools\/[a-z0-9-]*$/.test(path);
       if ((!asset && !document) || path.split('/').includes('..') || !/^[a-f0-9]{64}$/.test(digest)) {
         throw new Error('Asset manifest contains an invalid entry.');

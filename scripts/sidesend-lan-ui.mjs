@@ -151,7 +151,7 @@ try {
       await item.getByText('此设备', {exact:false}).waitFor();
       assert.match(await item.innerText(), /此设备/);
       assert.doesNotMatch(await p.getByTestId('lan-host-'+other).innerText(), /此设备/);
-      const script = os === 'mac' ? 'sidesend-lan-mac-0.3.0.zip' : 'sidesend-host-0.3.0.cmd';
+      const script = os === 'mac' ? 'sidesend-lan-mac-0.3.2.zip' : 'sidesend-host-0.3.2.cmd';
       assert.equal(await item.getAttribute('href'), '/tools/'+script);
       if (simulated) assert.equal(hash(await readFile('out/'+script)), hash(await readFile('public/'+script)));
       else {
@@ -207,5 +207,25 @@ try {
     assert.equal(await page.getByTestId('peer').count(),0);
     await clean();
     console.log('PASS',kind,'LAN admission/permission fixture');
+  }
+  for (const [name,address,until] of [
+    ['dismisses valid invitation without contacting the LAN','192.168.41.21',Date.now()+60_000],
+    ['rejects public host in link','8.8.8.8',Date.now()+60_000],
+    ['rejects expired link','192.168.41.21',Date.now()-60_000],
+  ]) {
+    const {page,calls,clean} = await setup({width:390,permission:'granted',kind:'missing'});
+    const pub = createECDH('prime256v1').generateKeys().toString('base64url');
+    const fragment='#sidesend=1.'+[address,pub,'C'.repeat(32),until].join('~');
+    await page.evaluate(hash=>{location.hash=hash;},fragment);
+    await page.getByTestId('invite-preview').waitFor();
+    assert.equal(new URL(page.url()).hash,'');
+    assert.equal(await page.getByTestId('invite-join').count(),name.startsWith('dismisses')?1:0);
+    assert.equal(await page.locator('iframe').count(),0);
+    assert.deepEqual(calls,[]);
+    await page.getByTestId('invite-dismiss').click();
+    await page.getByTestId('discover').waitFor();
+    assert.deepEqual(calls,[]);
+    await clean();
+    console.log('PASS',name);
   }
 } finally { await browser.close(); }

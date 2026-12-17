@@ -20,10 +20,10 @@ async function fixture(f, options = {}) {
   room.server.listen(0, '127.0.0.1');
   await once(room.server,'listening');
   function request(path, opts = {}) {
-    const { body, headers = {}, method = body ? 'POST' : 'GET' } = opts;
+    const { body, headers = {}, method = body ? 'POST' : 'GET', origin = ORIGIN, agent } = opts;
     return new Promise((resolve,reject) => {
-      const r = http.request({ hostname:'127.0.0.1', port:room.server.address().port, method,path,
-        headers: { Host: HOST, Origin: ORIGIN, ...(body ? {'Content-Type':'application/json'} : {}), ...headers } }, res => {
+      const r = http.request({ hostname:'127.0.0.1', port:room.server.address().port, method,path,agent,
+        headers: { Host: HOST, ...(origin ? { Origin: origin } : {}), ...(body ? {'Content-Type':'application/json'} : {}), ...headers } }, res => {
         const chunks=[];
         res.on('data',b=>chunks.push(b));
         res.on('end',()=>{const text=Buffer.concat(chunks).toString('utf8');resolve({code:res.statusCode,body:text&&JSON.parse(text),headers:res.headers});});
@@ -206,4 +206,121 @@ test('absolute deadline expires v1 routes even after authenticated activity',asy
     assert.equal((await request('/v1/hello')).code,410);
     await guest.message({t:'poll'},410);
   },{life:1000});
+});
+
+const INVITE_IP = '192.168.50.123';
+const toNumeric = request => (path, opts = {}) => request(path, {
+  ...opts, headers: { Host: INVITE_IP + ':48862', ...opts.headers },
+});
+const wrongInvite = value => (value[0] === 'A' ? 'B' : 'A') + value.slice(1);
+
+test('numeric mode requires an explicit private address and exact approved Host, Origin and subnet', async()=>{
+  for (const inviteAddress of ['127.0.0.1','8.8.8.8','192.168.050.123','192.168.50.123:48862','[::1]','0.0.0.0']) {
+    assert.throws(()=>createRoom({inviteAddress}),/invalid invite address/);
+  }
+  await fixture(async(room,request)=>{
+    assert.equal(room.invitation(),null);
+    assert.equal((await toNumeric(request)('/v1/hello')).code,403);
+    assert.equal((await request('/v1/hello')).code,200);
+  });
+  await fixture(async(room,request)=>{
+    const numeric = toNumeric(request);
+    const result = await numeric('/v1/hello');
+    assert.equal(result.code,200);
+    assert.equal(result.headers['access-control-allow-origin'],ORIGIN);
+    assert.equal(result.headers['cache-control'],'no-store');
+    assert.deepEqual(result.body,(await request('/v1/hello')).body);
+    assert.deepEqual(Object.keys(result.body).sort(),['admission','key','v']);
+    const current=room.invitation();
+    assert.deepEqual(Object.keys(current).sort(),['ip','key','token','until']);
+    assert.equal(current.ip,INVITE_IP);
+    assert.equal(current.key,result.body.key);
+    assert.ok(/^[A-Za-z0-9_-]{32}$/.test(current.token),'expected canonical 24-byte token');
+    assert.ok(current.until>Date.now() && current.until<=Date.now()+480_000);
+    assert.equal((await numeric('/v1/hello',{origin:null})).code,403);
+    assert.equal((await numeric('/v1/hello',{origin:'https://innosage.co'})).code,403);
+    assert.equal((await numeric('/v1/hello?invite=plaintext')).code,404);
+    assert.equal((await request('/v1/hello',{headers:{Host:INVITE_IP}})).code,403);
+    assert.equal((await request('/v1/hello',{headers:{Host:INVITE_IP+':48863'}})).code,403);
+    assert.equal((await request('/v1/hello',{headers:{Host:'192.168.50.124:48862'}})).code,403);
+    const preflight=await numeric('/v1/session',{method:'OPTIONS',headers:{'Access-Control-Request-Method':'POST','Access-Control-Request-Headers':'content-type'}});
+    assert.equal(preflight.code,200);
+  },{inviteAddress:INVITE_IP});
+  await fixture(async(room,request)=>{
+    const current=room.invitation();
+    const numeric=toNumeric(request);
+    const client=await makeClient(numeric,Buffer.from(current.key,'base64url'));
+    assert.equal((await numeric('/v1/hello',{headers:{'X-Forwarded-For':INVITE_IP}})).code,403);
+    await client.message({t:'apply',invite:current.token},403);
+  },{inviteAddress:INVITE_IP,sameSubnet:()=>false});
+});
+
+test('numeric join requires a proven token under encryption and sessions cannot migrate Host modes', async()=>{
+  await fixture(async(room,request)=>{
+    const numeric=toNumeric(request);
+    const pub=await helloKey(numeric);
+    const preInvite=await makeClient(numeric,pub);
+    await preInvite.message({t:'apply'},403);
+    const active=room.invitation();
+    const invalid=await makeClient(numeric,pub);
+    await invalid.message({t:'apply',invite:wrongInvite(active.token)},403);
+    const plaintext=await makeClient(numeric,pub);
+    assert.equal((await numeric('/v1/session',{
+      body:{...await plaintext.envelope({t:'apply'}),invite:active.token},
+    })).code,400);
+    const invalidNamed=await makeClient(request,pub);
+    await invalidNamed.message({t:'apply',invite:active.token},403);
+
+    const named=await makeClient(request,pub);
+    const alternate=await makeClient(numeric,pub);
+    const {value:a}=await named.message({t:'apply'});
+    const {value:b}=await alternate.message({t:'apply',invite:active.token});
+    assert.equal(a.t,'ready');
+    assert.equal(b.t,'ready');
+    assert.deepEqual(Object.keys(b).sort(),['id','t','until']);
+    assert.equal((await numeric('/v1/session',{body:await named.envelope({t:'poll'},1)})).code,409);
+    assert.equal((await request('/v1/session',{body:await alternate.envelope({t:'poll'},1)})).code,409);
+    assert.deepEqual((await named.message({t:'poll'})).value,{t:'approved'});
+    assert.deepEqual((await alternate.message({t:'poll'})).value,{t:'approved'});
+    assert.equal((await named.message({t:'poll'})).value.id,b.id);
+    assert.equal((await alternate.message({t:'poll'})).value.id,a.id);
+  },{inviteAddress:INVITE_IP});
+});
+
+test('invitation expires before room lease, rotates, and never extends an existing session', async t=>{
+  const steady=performance.now();
+  const wall=Date.now();
+  let shift=0;
+  t.mock.method(performance,'now',()=>steady+shift);
+  t.mock.method(Date,'now',()=>wall+shift);
+  await fixture(async(room,request)=>{
+    const numeric=toNumeric(request);
+    const first=room.invitation();
+    assert.equal(first.until,wall+480_000);
+    const pub=await helloKey(numeric);
+    shift=479_999;
+    assert.ok(room.invitation().token===first.token,'link remains valid for its full lifetime');
+    const joined=await makeClient(numeric,pub);
+    const {value:admitted}=await joined.message({t:'apply',invite:first.token});
+    assert.equal(admitted.until,wall+1_800_000);
+    assert.deepEqual((await joined.message({t:'poll'})).value,{t:'approved'});
+    shift=480_000;
+    const expired=await makeClient(numeric,pub);
+    await expired.message({t:'apply',invite:first.token},403);
+    assert.deepEqual((await joined.message({t:'poll'})).value,{t:'pong'});
+    const rotated=room.invitation();
+    assert.ok(rotated.token!==first.token,'rotation issues a new token');
+    assert.equal(rotated.key,first.key);
+    assert.equal(rotated.until,wall+960_000);
+    const stale=await makeClient(numeric,pub);
+    await stale.message({t:'apply',invite:first.token},403);
+    const newMember=await makeClient(numeric,pub);
+    const {value:next}=await newMember.message({t:'apply',invite:rotated.token});
+    assert.equal(next.until,admitted.until);
+    shift=1_500_000;
+    assert.equal(room.invitation().until,admitted.until);
+    shift=1_800_000;
+    assert.equal(room.invitation(),null);
+    assert.equal((await numeric('/v1/hello')).code,410);
+  },{inviteAddress:INVITE_IP});
 });

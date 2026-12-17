@@ -7,8 +7,8 @@ const sideSendVersion = JSON.parse(readFileSync(new URL('../extensions/sidesend-
 if (!/^\d+\.\d+\.\d+$/.test(sideSendVersion)) throw new Error('Invalid SideSend host version');
 export const sideSendBundles = new Set([
   'sidesend-host-' + sideSendVersion + '.zip',
-  'sidesend-lan-mac-0.3.0.zip',
-  'sidesend-host-0.3.0.cmd',
+  'sidesend-lan-mac-0.3.2.zip',
+  'sidesend-host-0.3.2.cmd',
 ]);
 
 export const toolDocuments = [
@@ -32,6 +32,7 @@ export function documentPolicy(html, connectToGitHub = false, sideSend = false) 
     "media-src 'self' blob: data:",
     "font-src 'self'",
     `connect-src 'self' blob:${connectToGitHub ? ' https://api.github.com' : ''}${sideSend ? ' wss://innosage-sidesend-staging.innosage-draft.workers.dev http://sidesend.local:48862' : ''}`,
+    ...(sideSend ? ["frame-src https://staging.innosage-tools.pages.dev/tools/sidesend-link/ https://tools-staging.innosage.co/tools/sidesend-link/"] : []),
     "worker-src 'self' blob:",
     "base-uri 'none'",
     "form-action 'none'",
@@ -61,6 +62,9 @@ export function applyExportPolicy(directory) {
       headers.push(`${prefix}/${launcher}\n  Content-Type: ${mime}\n  Content-Disposition: attachment; filename="${launcher}"\n  X-Content-Type-Options: nosniff`);
     }
   }
+  for (const prefix of ['', '/tools']) {
+    headers.push(`${prefix}/sidesend-link/bridge-sw.js\n  Content-Type: text/javascript; charset=utf-8\n  Cache-Control: no-cache\n  X-Content-Type-Options: nosniff`);
+  }
   if (headers.length > 100) throw new Error('Too many Pages header rules');
   writeFileSync(join(directory, '_headers'), `${headers.join('\n\n')}\n`);
 }
@@ -72,7 +76,7 @@ export function makeAssetManifest(directory, release) {
       throw new Error('Unexpected stale SideSend package in export: ' + entry);
     }
     const isDocument = toolDocuments.some(document => entry === `${document}.html`);
-    const isAsset = sideSendBundles.has(entry) || /^(?:_next\/static|video-scissors\/ffmpeg)\/.+\.(?:js|css|woff2?|wasm(?:\.gz)?)$/.test(entry);
+    const isAsset = entry === 'sidesend-link/bridge-sw.js' || sideSendBundles.has(entry) || /^(?:_next\/static|video-scissors\/ffmpeg)\/.+\.(?:js|css|woff2?|wasm(?:\.gz)?)$/.test(entry);
     if (!isDocument && !isAsset) continue;
     const path = isDocument ? (entry === 'index.html' ? '/tools/' : `/tools/${entry.slice(0, -5)}`) : `/tools/${entry}`;
     files[path] = sha256(readFileSync(join(directory, entry)));

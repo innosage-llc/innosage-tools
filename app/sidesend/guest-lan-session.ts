@@ -1,5 +1,6 @@
 import { direct, guestName, packet, roomLease, validId, type Link } from "@/lib/sidesend-rtc.mjs";
 import type { GuestState } from "./guest-session";
+import type { LanInvitation, LanLinkTransport } from "./guest-join-link";
 
 const base = "http://sidesend.local:48862/v1/";
 const origins = new Set(["https://staging.innosage-tools.pages.dev", "https://tools-staging.innosage.co"]);
@@ -15,12 +16,18 @@ export async function localNetworkPermission(): Promise<PermissionStatus | null>
     return await navigator.permissions.query({ name: "local-network" as PermissionName });
   } catch { return null; }
 }
-const protocolError = "本地会话无法验证或已中断（D2）。请确认房主脚本是 v0.3.0，再重新加入。";
+const protocolError = "本地会话无法验证或已中断（D2）。请确认房主脚本来自当前测试页，再重新加入。";
 const endNotice = "本地房间已关闭或不可加入。请与房主确认后重试。";
 const expired = "房间或连接已到期，请房主确认房间仍开放，再重新查找。";
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
 type Session = { join: () => void; close: () => void };
+type LinkConnection = { invitation: LanInvitation; request: LanLinkTransport; close: () => void };
+type LinkAdmission = Omit<LinkConnection, "invitation"> & { token: string; until: number };
+export class LanInvitationError extends Error {}
+const invalidInvitation = "邀请无效或已过期，未加入房间（L1）。请让房主发新链接。";
+const keyChanged = "本地房间与邀请不匹配，已停止（L2）。请确认房主电脑并获取新链接。";
+const linkUnavailable = "未能联系邀请中的本地房间（L3）。请检查房主是否仍开房、是否在同一可信 Wi-Fi，以及本站的本地网络权限。没有改用云端。";
 type Message = Record<string, unknown>;
 type PeerLink = { link: Link; key: string; waiting: boolean; caller: boolean };
 
@@ -103,7 +110,7 @@ export async function findLanHost(signal: AbortSignal, permission: PermissionSta
     };
   } catch (error) {
     if (error instanceof IncompatibleHost) {
-      throw new Error("本地房主版本不符（D1）。请关闭旧版房间，下载并启动 v0.3.0 后重试。");
+      throw new Error("本地房主版本不符（D1）。请关闭旧版房间，下载并打开当前测试页的房主脚本后重试。");
     }
     // The permission may have changed while the browser was handling the fetch.
     const latestPermission = () => permission?.state;
@@ -113,7 +120,48 @@ export async function findLanHost(signal: AbortSignal, permission: PermissionSta
   }
 }
 
-async function encrypted(host: CryptoKey, hostRaw: Uint8Array, signal: AbortSignal) {
+export async function findLanHostFromLink(
+  signal: AbortSignal,
+  permission: PermissionStatus | null,
+  link: LinkConnection,
+): Promise<(publish: (state: GuestState) => void) => Session> {
+  const permissionState = () => permission?.state;
+  if (permissionState() === "denied") throw new LanInvitationError(deniedNetwork);
+  const deadline = link.invitation.until - Date.now();
+  if (deadline <= 0 || signal.aborted) throw new LanInvitationError(invalidInvitation);
+  const timeout = Math.min(deadline, permission?.state === "granted" ? 12_000 : 45_000);
+  const guard = AbortSignal.any([signal, AbortSignal.timeout(timeout)]);
+  let hello: Message;
+  try {
+    check(origins.has(location.origin) && isSecureContext && typeof RTCPeerConnection === "function" && crypto.subtle);
+    hello = await link.request("hello", undefined, guard, 512);
+  } catch {
+    if (Date.now() >= link.invitation.until) throw new LanInvitationError(invalidInvitation);
+    if (permissionState() === "denied") throw new LanInvitationError(deniedNetwork);
+    throw new LanInvitationError(linkUnavailable);
+  }
+  if (guard.aborted || Date.now() >= link.invitation.until) throw new LanInvitationError(invalidInvitation);
+  if (hello.v !== 1 || hello.admission !== "auto" || Object.keys(hello).length !== 3 || hello.key !== link.invitation.key) {
+    throw new LanInvitationError(keyChanged);
+  }
+  let raw: Uint8Array<ArrayBuffer>;
+  let host: CryptoKey;
+  try {
+    raw = point(hello.key);
+    host = await crypto.subtle.importKey("raw", raw, { name: "ECDH", namedCurve: "P-256" }, false, []);
+  } catch {
+    throw new LanInvitationError(keyChanged);
+  }
+  let used = false;
+  return publish => {
+    if (used || signal.aborted || Date.now() >= link.invitation.until) throw new LanInvitationError(invalidInvitation);
+    if (permissionState() === "denied") throw new LanInvitationError(deniedNetwork);
+    used = true;
+    return connectLan(host, raw, publish, { request: link.request, close: link.close, token: link.invitation.token, until: link.invitation.until });
+  };
+}
+
+async function encrypted(host: CryptoKey, hostRaw: Uint8Array, signal: AbortSignal, linkRequest?: LanLinkTransport) {
   const client = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"]);
   const raw = new Uint8Array(await crypto.subtle.exportKey("raw", client.publicKey));
   const key = encode(raw);
@@ -140,10 +188,13 @@ async function encrypted(host: CryptoKey, hostRaw: Uint8Array, signal: AbortSign
       check(plaintext.length <= 8192);
       const nonce = iv(seq);
       const data = await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce }, req, plaintext);
-      const reply = await readJSON("session", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ key, seq, data: encode(new Uint8Array(data)) }), keepalive: leaving,
-      }, AbortSignal.any([signal, AbortSignal.timeout(5000)]), 12_000);
+      const body = JSON.stringify({ key, seq, data: encode(new Uint8Array(data)) });
+      const guard = AbortSignal.any([signal, AbortSignal.timeout(5000)]);
+      const reply = linkRequest
+        ? await linkRequest("session", body, guard, 12_000)
+        : await readJSON("session", {
+          method: "POST", headers: { "Content-Type": "application/json" }, body, keepalive: leaving,
+        }, guard, 12_000);
       check(reply.seq === seq && Object.keys(reply).length === 2);
       const ciphertext = decode(reply.data, 8208);
       check(ciphertext.length > 16);
@@ -158,7 +209,7 @@ async function encrypted(host: CryptoKey, hostRaw: Uint8Array, signal: AbortSign
   };
 }
 
-function connectLan(host: CryptoKey, raw: Uint8Array, publish: (state: GuestState) => void): Session {
+function connectLan(host: CryptoKey, raw: Uint8Array, publish: (state: GuestState) => void, admission?: LinkAdmission): Session {
   const stop = new AbortController();
   const peers = new Map<string, PeerLink>();
   const queue: Message[] = [];
@@ -168,6 +219,12 @@ function connectLan(host: CryptoKey, raw: Uint8Array, publish: (state: GuestStat
   let self = "";
   let timer: ReturnType<typeof setTimeout> | undefined;
   let exchange: Awaited<ReturnType<typeof encrypted>> | undefined;
+  const linkRequest = admission?.request;
+  const closeLink = admission?.close;
+  const inviteUntil = admission?.until;
+  let inviteToken = admission?.token;
+  admission = undefined;
+  let inviteTimer: ReturnType<typeof setTimeout> | undefined;
   let busy = false;
   let ended = false;
   const update = (change: Partial<GuestState>) => publish(state = { ...state, ...change });
@@ -176,10 +233,13 @@ function connectLan(host: CryptoKey, raw: Uint8Array, publish: (state: GuestStat
     if (ended) return;
     ended = true;
     clearTimeout(timer);
+    clearTimeout(inviteTimer);
     lease.dispose();
-    if (leave && exchange && self && !busy) {
+    inviteToken = undefined;
+    if (!closeLink && leave && exchange && self && !busy) {
       void exchange({ t: "leave" }, true).catch(() => {}).finally(() => stop.abort());
     } else stop.abort();
+    closeLink?.();
     for (const { link } of peers.values()) link.close();
     peers.clear();
     queue.length = 0;
@@ -263,13 +323,17 @@ function connectLan(host: CryptoKey, raw: Uint8Array, publish: (state: GuestStat
   async function start() {
     busy = true;
     try {
-      exchange = await encrypted(host, raw, stop.signal);
+      exchange = await encrypted(host, raw, stop.signal, linkRequest);
       if (ended || !lease.live()) return;
-      const reply = await exchange({ t: "apply" });
+      if (inviteUntil !== undefined && Date.now() >= inviteUntil) return end(invalidInvitation);
+      const reply = await exchange(inviteToken ? { t: "apply", invite: inviteToken } : { t: "apply" });
+      inviteToken = undefined;
       if (ended) return;
+      if (inviteUntil !== undefined && Date.now() >= inviteUntil) return end(invalidInvitation);
       if (reply.t === "end") return end(endNotice);
       check(reply.t === "ready" && validId(reply.id) && Number.isSafeInteger(reply.until));
       if (!lease.bind(reply.until)) return;
+      clearTimeout(inviteTimer);
       lease.pong();
       self = reply.id;
       update({ self: guestName(self) });
@@ -282,6 +346,8 @@ function connectLan(host: CryptoKey, raw: Uint8Array, publish: (state: GuestStat
   }
 
   publish(state);
+  // The invitation deadline limits enrollment, not the authenticated room lease.
+  if (inviteUntil !== undefined) inviteTimer = setTimeout(() => end(invalidInvitation), Math.max(0, inviteUntil - Date.now()));
   void start();
   return { join() { /* Admission already starts from the opt-in click. */ }, close: () => end("已退出。", true) };
 }

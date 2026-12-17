@@ -37,7 +37,7 @@ npm ci --prefix spikes/byos-remediation --ignore-scripts --no-audit --no-fund
 npm run test:byos-remediation
 echo "🧪 Checking the deployment and release contract..."
 npm run test:deploy
-node --test workers/sidesend/worker.test.mjs scripts/sidesend.test.mjs scripts/sidesend-lan.test.mjs scripts/sidesend-mdns.test.mjs scripts/sidesend-lan-launch.test.mjs
+node --test workers/sidesend/worker.test.mjs scripts/sidesend.test.mjs scripts/sidesend-lan.test.mjs scripts/sidesend-mdns.test.mjs scripts/sidesend-lan-launch.test.mjs scripts/sidesend-link-bridge.test.mjs
 npm run test:recorder
 npm run test:visual-remix
 npm run test:visual-remix-canvas

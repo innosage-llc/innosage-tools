@@ -1,5 +1,6 @@
-import { createCipheriv, createDecipheriv, createECDH, hkdfSync, randomUUID } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createECDH, hkdfSync, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
+import { isIPv4 } from 'node:net';
 
 export const HOST = 'sidesend.local:48862';
 export const PORT = 48862;
@@ -7,6 +8,8 @@ const ORIGINS = new Set(['https://staging.innosage-tools.pages.dev', 'https://to
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const limit = 12_000;
 const cap = 8;
+const inviteLife = 8 * 60_000;
+const privateV4 = ip => isIPv4(ip) && /^(10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(ip);
 const is = (o, ...keys) => o && typeof o === 'object' && !Array.isArray(o) && Object.keys(o).length === keys.length && keys.every(k => Object.hasOwn(o, k));
 
 function decode(text, min, max) {
@@ -41,13 +44,44 @@ function readRequest(req) {
   });
 }
 
-export function createRoom({ sameSubnet, validateSdp, refused = () => {}, life = 1_800_000 } = {}) {
+export function createRoom({ sameSubnet, validateSdp, refused = () => {}, life = 1_800_000, inviteAddress } = {}) {
+  if (inviteAddress !== undefined && !privateV4(inviteAddress)) throw Error('invalid invite address');
+  const inviteHost = inviteAddress ? inviteAddress + ':' + PORT : null;
   const room = createECDH('prime256v1');
   const publicKey = room.generateKeys();
   const start = performance.now();
   const until = Date.now() + life;
   let closed = false;
   const alive = () => (!closed && Date.now() < until && performance.now() < start + life);
+  const key = publicKey.toString('base64url');
+  let invite;
+  const validInvite = () => invite && Date.now() < invite.until && performance.now() < invite.deadline;
+
+  // This capability is handed to the local foreground launcher only. It is
+  // never sent by hello or recorded in diagnostics.
+  function invitation() {
+    if (!inviteHost || !alive()) return null;
+    if (!validInvite()) {
+      invite?.token.fill(0);
+      const now = performance.now();
+      const remaining = Math.min(inviteLife, start + life - now, until - Date.now());
+      if (remaining < 1) return null;
+      invite = {
+        token: randomBytes(24),
+        until: Math.min(until, Date.now() + Math.floor(remaining)),
+        deadline: now + remaining,
+      };
+    }
+    return { ip: inviteAddress, key, token: invite.token.toString('base64url'), until: invite.until };
+  }
+
+  function canApply(msg, numeric) {
+    if (!numeric) return is(msg, 't') && msg.t === 'apply';
+    return is(msg, 't', 'invite') && msg.t === 'apply' && typeof msg.invite === 'string' &&
+      /^[A-Za-z0-9_-]{32}$/.test(msg.invite) && validInvite() &&
+      timingSafeEqual(Buffer.from(msg.invite, 'base64url'), invite.token);
+  }
+
   const members = new Map();
   const pairs = new Map();
   const used = new Set(); // Keep retired public keys until the room closes.
@@ -124,7 +158,8 @@ export function createRoom({ sameSubnet, validateSdp, refused = () => {}, life =
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    if (req.headers.host !== HOST || !ORIGINS.has(req.headers.origin) || !sameSubnet?.(req.socket.remoteAddress)) return reply(403);
+    const numeric = inviteHost !== null && req.headers.host === inviteHost;
+    if ((!numeric && req.headers.host !== HOST) || !ORIGINS.has(req.headers.origin) || !sameSubnet?.(req.socket.remoteAddress)) return reply(403);
     res.setHeader('Access-Control-Allow-Origin', req.headers.origin);
     res.setHeader('Vary', 'Origin');
     if (!alive()) return reply(410);
@@ -141,7 +176,7 @@ export function createRoom({ sameSubnet, validateSdp, refused = () => {}, life =
       return reply(200);
     }
     if (req.method !== verb) return reply(405);
-    if (verb === 'GET') return reply(200, { v: 1, key: publicKey.toString('base64url'), admission: 'auto' });
+    if (verb === 'GET') return reply(200, { v: 1, key, admission: 'auto' });
     if (req.headers['content-type'] !== 'application/json' ||
         (req.headers['content-length'] && Number(req.headers['content-length']) > limit)) return reply(415);
     try {
@@ -154,7 +189,7 @@ export function createRoom({ sameSubnet, validateSdp, refused = () => {}, life =
       sweep();
       let member = members.get(wire.key);
       if (!member && (wire.seq !== 0 || members.size >= cap || used.size >= 256 || used.has(wire.key))) return reply(409);
-      if (member && wire.seq !== member.next) return reply(409);
+      if (member && (wire.seq !== member.next || member.numeric !== numeric)) return reply(409);
       if (!member) {
         const shared = room.computeSecret(remote);
         const salt = Buffer.concat([publicKey, remote]);
@@ -162,7 +197,7 @@ export function createRoom({ sameSubnet, validateSdp, refused = () => {}, life =
         const resKey = hkdfSync('sha256', shared, salt, 'sidesend/v1/response', 32);
         let id;
         do { id = randomUUID(); } while ([...members.values()].some(p => p.id.slice(0,6) === id.slice(0,6)));
-        member = { id, reqKey, resKey, events: [], next: 0, last: performance.now(), state: 'new' };
+        member = { id, reqKey, resKey, numeric, events: [], next: 0, last: performance.now(), state: 'new' };
       }
       const iv = nonce(wire.seq);
       const decipher = createDecipheriv('aes-256-gcm', member.reqKey, iv);
@@ -170,7 +205,7 @@ export function createRoom({ sameSubnet, validateSdp, refused = () => {}, life =
       const msg = JSON.parse(Buffer.concat([decipher.update(ciphertext.subarray(0,-16)), decipher.final()]).toString('utf8'));
       let response;
       if (member.state === 'new') {
-        if (!is(msg,'t') || msg.t !== 'apply') return reply(403);
+        if (!canApply(msg, numeric)) return reply(403);
         members.set(wire.key, member);
         used.add(wire.key);
         admit(member);
@@ -192,7 +227,7 @@ export function createRoom({ sameSubnet, validateSdp, refused = () => {}, life =
   server.maxRequestsPerSocket = 16;
   server.on('clientError', (_error, socket) => socket.destroy());
   return {
-    publicKey, server, sweep,
+    publicKey, server, sweep, invitation,
     close() {
       closed = true;
       pairs.clear();

@@ -1,16 +1,17 @@
 # SideSend — LAN host staging pilot
 
-## v0.3.0: tiny Mac ZIP, single Windows script, click-to-join
+## v0.3.1 candidate: passive room diagnostics
 
 Laboratory builds are not an acceptance receipt. The known v0.2.0 staging
 deployment uses an archive, terminal interface selection and individual host
-approval; its launch instructions do not apply to the v0.3.0 candidate.
+approval; its launch instructions do not apply to v0.3.x. v0.3.0 is the current
+staging baseline. v0.3.1 changes diagnostics and artifact labels, not the room protocol.
 
-The v0.3.0 candidate emits a macOS `sidesend-lan-mac-0.3.0.zip` containing
+The v0.3.1 candidate emits a macOS `sidesend-lan-mac-0.3.1.zip` containing
 only `start-mac.command` (Unix mode 0755) and a short `README.txt`. Extract it
 and try opening the launcher. The documented foreground Terminal entrypoint is
 `sh start-mac.command` from the extracted directory. Windows downloads one
-`sidesend-host-0.3.0.cmd` directly; Explorer/SmartScreen launch is unverified.
+`sidesend-host-0.3.1.cmd` directly; Explorer/SmartScreen launch is unverified.
 Both use the embedded room implementation, a standard preinstalled Node.js 22+,
 and no npm dependencies. Never bypass a system security warning. The ZIP
 preserves executable-mode metadata, unlike the discarded raw Mac attachment.
@@ -20,6 +21,22 @@ IPv4 interface, or fails closed if zero or several are eligible. It opens one
 30-minute room without additional input. Ctrl+C or close the window to stop it.
 Run it only on a trusted LAN; other compatible browsers on the selected subnet
 can join. The script does not verify a visitor's identity or handle file bytes.
+
+The v0.3.1 foreground console reports only aggregate TCP connections, parsed
+HTTP requests, application-generated 4xx responses, finished /hello responses,
+Node clientError events (with fixed header-overflow and other-parser
+buckets), and closures before a parsed
+request. It has an initial line and at most
+seven changed samples in the first two minutes, at five-second intervals. No
+IP, host/device identifiers, headers, content, file names, persistent logs or
+uploads. Any /hello response includes an intentionally rejected no-Origin
+navigation (403); server-side finish does not prove the client received it.
+The counters cannot identify the user responsible for any event, so compare
+before/after a single agreed test in an otherwise quiet room. Do not restart
+an existing user's room merely to collect these diagnostics. A raw parser
+rejection does not count as a parsed request or an application 4xx. The original
+empty-close wire behavior on clientError is unchanged. Error messages, raw
+packets and raw error codes are never logged.
 
 Guests click 「加入本地房间」 on the hosted test page. Discovery makes only one
 permission-gated GET to the fixed `sidesend.local:48862` hostname (one IPv4 A
@@ -124,3 +141,27 @@ usable LAN route. No request for microphone/camera access is required.
   staging runbook. Check the ZIP digest against release-assets.json and verify
   the Worker rejects unauthorized browser origins. No production migration,
   DNS change, public extension listing or automatic production deployment.
+
+## v0.3.2 optional invite-link fallback (Chrome pilot)
+
+Auto-discovery remains the first option. If it fails, use the most recent link
+shown by the foreground v0.3.2 host. Send it only to a person you trust on the
+same trusted network; copy the complete URL and do not post it publicly. Chrome
+needs ordinary permission for the site to access the local network. The
+recipient must click 加入邀请的房间, and later accept each incoming file.
+
+The fragment is stripped on arrival and retained only in that tab's memory.
+The private address and bearer invitation are not part of an HTTPS request to
+the hosted site. A narrow same-origin service-worker scope creates a one-use
+transport frame with a CSP allowing only the chosen private IPv4 and SideSend
+port. The host key must match before the bearer invitation is sent through the
+existing encrypted LAN protocol. The host authorizes the link for a maximum of
+eight minutes for new joins; active room deadlines still apply. The scoped
+worker has no LAN fetch handler, persistent storage or signaling/file relay.
+
+If the browser rejects the local request, permission stays denied, the bridge
+cannot start, or a private route cannot be proven, the fallback must stop.
+Never use browser flags, a broad CSP, a WAN route or automatic receive. The
+room does not establish a person's identity. Android room admission and physical
+guest-to-guest transfer are separate gates; do not infer either from a successful
+GET or browser fixture. iPhone Safari and Windows Explorer are unverified.
