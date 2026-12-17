@@ -1,19 +1,19 @@
 # SideSend — LAN host staging pilot
 
-## Candidate v0.3.0: single-file launcher and click-to-join
+## v0.3.0: tiny Mac ZIP, single Windows script, click-to-join
 
 Laboratory builds are not an acceptance receipt. The known v0.2.0 staging
 deployment uses an archive, terminal interface selection and individual host
 approval; its launch instructions do not apply to the v0.3.0 candidate.
 
-The v0.3.0 candidate emits two individual attachment downloads: the Windows
-`sidesend-host-0.3.0.cmd` and the macOS `sidesend-host-0.3.0.command`. They
-contain the reviewed local room source, do not extract/install anything, and
-require an existing Node.js 22+ installation in a standard location. Mac
-Chrome saved the fixture attachment without execute bits (0644) and with
-quarantine, so stock Finder double-click is **not verified and expected to fail**; do not
-request bypasses. Windows Explorer and SmartScreen behavior is **unverified**.
-Neither direct-download launcher should be represented as production-ready.
+The v0.3.0 candidate emits a macOS `sidesend-lan-mac-0.3.0.zip` containing
+only `start-mac.command` (Unix mode 0755) and a short `README.txt`. Extract it
+and try opening the launcher. The documented foreground Terminal entrypoint is
+`sh start-mac.command` from the extracted directory. Windows downloads one
+`sidesend-host-0.3.0.cmd` directly; Explorer/SmartScreen launch is unverified.
+Both use the embedded room implementation, a standard preinstalled Node.js 22+,
+and no npm dependencies. Never bypass a system security warning. The ZIP
+preserves executable-mode metadata, unlike the discarded raw Mac attachment.
 
 Once launched in the foreground, the script selects the only eligible private
 IPv4 interface, or fails closed if zero or several are eligible. It opens one

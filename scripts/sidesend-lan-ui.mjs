@@ -151,7 +151,7 @@ try {
       await item.getByText('此设备', {exact:false}).waitFor();
       assert.match(await item.innerText(), /此设备/);
       assert.doesNotMatch(await p.getByTestId('lan-host-'+other).innerText(), /此设备/);
-      const script = 'sidesend-host-0.3.0.' + (os === 'mac' ? 'command' : 'cmd');
+      const script = os === 'mac' ? 'sidesend-lan-mac-0.3.0.zip' : 'sidesend-host-0.3.0.cmd';
       assert.equal(await item.getAttribute('href'), '/tools/'+script);
       if (simulated) assert.equal(hash(await readFile('out/'+script)), hash(await readFile('public/'+script)));
       else {
@@ -160,7 +160,7 @@ try {
         assert.equal(hash(await readFile(await download.path())), hash(await readFile('public/'+script)));
       }
       assert.ok(await p.getByText('Node.js 22', {exact:false}).count());
-      assert.equal(await p.getByText(script, {exact: true}).count(), 1);
+      assert.equal(await p.getByText(os === 'mac' ? 'start-mac.command' : script, {exact: true}).count(), 1);
     } else {
       await p.getByText('手机无需安装，只负责加入。',{exact:false}).waitFor();
       assert.equal(await p.getByTestId('lan-host-mac').count(),0);

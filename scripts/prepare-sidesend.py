@@ -1,4 +1,4 @@
-"""Produce a deterministic, unpack-and-load extension containing only local runtime files."""
+"""Produce deterministic SideSend staging downloads from only local source."""
 import json
 from pathlib import Path
 from zipfile import ZIP_STORED, ZipFile, ZipInfo
@@ -40,11 +40,25 @@ body = (
     "}\n"
     "await import(moduleUrl(main));\n"
 )
-for suffix, wrapper in (("command", "start-mac.command"), ("cmd", "start-windows.cmd")):
-    target = root / "public" / f"sidesend-host-{lan_version}.{suffix}"
-    launcher = (lan_host / wrapper).read_text()
+def launcher_text(name):
+    launcher = (lan_host / name).read_text()
     if marker in launcher or marker in body:
         raise ValueError("SideSend marker must occur once")
-    data = launcher.rstrip() + "\n" + marker + body
-    target.write_bytes((data.replace("\n", "\r\n") if suffix == "cmd" else data).encode("utf-8"))
-    print(target.name)
+    return launcher.rstrip() + "\n" + marker + body
+
+
+mac_zip = root / "public" / f"sidesend-lan-mac-{lan_version}.zip"
+with ZipFile(mac_zip, "w") as archive:
+    for name, data, mode in (
+        ("start-mac.command", launcher_text("start-mac.command").encode("utf-8"), 0o100755),
+        ("README.txt", (lan_host / "README.txt").read_bytes(), 0o100644),
+    ):
+        info = ZipInfo(name, (2026, 1, 1, 0, 0, 0))
+        info.create_system = 3
+        info.external_attr = mode << 16
+        archive.writestr(info, data, compress_type=ZIP_STORED)
+print(mac_zip.name)
+
+win = root / "public" / f"sidesend-host-{lan_version}.cmd"
+win.write_bytes(launcher_text("start-windows.cmd").replace("\n", "\r\n").encode("utf-8"))
+print(win.name)

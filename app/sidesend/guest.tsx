@@ -237,15 +237,15 @@ const serverPlatform = (): Platform => "other";
 function Install({ discoverExtension }: { discoverExtension: () => void }) {
   const platform = useSyncExternalStore(subscribePlatform, clientPlatform, serverPlatform);
   const downloads = [
-    { os: "mac", name: "macOS", href: "/tools/sidesend-host-0.3.0.command" },
-    { os: "windows", name: "Windows", href: "/tools/sidesend-host-0.3.0.cmd" },
+    { os: "mac", name: "macOS ZIP", href: "/tools/sidesend-lan-mac-0.3.0.zip" },
+    { os: "windows", name: "Windows 脚本", href: "/tools/sidesend-host-0.3.0.cmd" },
   ];
   if (platform === "windows") downloads.reverse();
   return (
     <section className={s.install}>
       <h2><Laptop size={22} aria-hidden />{platform === "mobile" ? "开房需要一台电脑" : "在电脑上开房间"}</h2>
       {platform === "mobile" ? <p>手机无需安装，只负责加入。请在同一 Wi-Fi 下，用 Mac 或 Windows 电脑打开本页下载房主脚本。手机能否加入取决于浏览器和网络，iOS 与 Android 真机尚未验证。</p> : <>
-        <p>房主脚本 · v0.3.0 · 单文件下载，无需解压或安装扩展</p>
+        <p>房主脚本 · v0.3.0 · 无需安装扩展，不需要 npm install</p>
         <div className={s.actions}>
           {downloads.map(item =>
             <a key={item.os} data-testid={"lan-host-" + item.os} className={s.button} download href={item.href}>
@@ -254,9 +254,9 @@ function Install({ discoverExtension }: { discoverExtension: () => void }) {
         </div>
         <ol>
           <li>需要 Node.js 22 或以上版本。未安装时，先从 <a className={s.textLink} href="https://nodejs.org/download" target="_blank" rel="noreferrer">Node.js 官网</a>手动安装。</li>
-          <li>下载后，{platform !== "windows" && <>Mac：双击 <code>sidesend-host-0.3.0.command</code> 尝试打开。 </>}
-            {platform !== "mac" && <>Windows：双击 <code>sidesend-host-0.3.0.cmd</code>。 </>}
-            开房后保持窗口打开。{platform !== "windows" && "macOS 可能因下载文件的执行权限或安全检查阻止脚本启动。"}若系统阻止运行，请不要绕过保护。</li>
+          {platform !== "windows" && <li>Mac：解压 ZIP，双击 <code>start-mac.command</code>。如需从终端启动，进入解压文件夹后运行 <code>sh start-mac.command</code>，或查看包里的 README。</li>}
+          {platform !== "mac" && <li>Windows：无需解压，尝试双击下载的 <code>sidesend-host-0.3.0.cmd</code>。Windows 实机尚未验证。</li>}
+          <li>看到「房间已开」后保持窗口打开，不用输入设备代号或批准加入。若系统明确阻止运行，请不要绕过保护。</li>
           <li>同一可信 Wi-Fi 下的设备打开本页，点「加入本地房间」。房主电脑也能收发：保持脚本运行，并在同一台电脑的浏览器里加入。</li>
         </ol>
         <p>同一局域网内的其他设备也可以加入。不要在公共 Wi-Fi 开房，也不要向身份未确认的设备发送敏感文件。最多 8 位访客，房间最长开放 30 分钟。</p>
