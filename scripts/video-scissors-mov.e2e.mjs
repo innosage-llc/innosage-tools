@@ -144,7 +144,7 @@ try {
   await open(hevc);
   await page.getByText(/This MOV supports local audio muting/).first().waitFor();
   await ready('Original video preview');
-  assert.equal(await page.getByText('Trim video · optional',{exact:true}).count(),0);
+  assert.equal(await page.getByRole('button',{name:'Edit video track',exact:true}).isDisabled(),true);
   const hevcPartial=await rendered('Mute ranges','Selected ranges muted. Preview or download your MP4.','hevc-range.mp4','hevc');
   const hevcLevels=levels(hevcPartial);
   assert(hevcLevels(.75,1)>.02 && hevcLevels(1.2,2.7)<.0001 && hevcLevels(3,4)>.02);

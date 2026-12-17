@@ -164,7 +164,7 @@ try {
   await page.goto(origin+'/tools/video-scissors');
   await page.locator('input[type=file]').setInputFiles({name:'synthetic.mp4',mimeType:'video/mp4',buffer:fixture});
   await page.getByRole('status').filter({hasText:'Video ready'}).waitFor();
-  await page.getByText('Trim video · optional',{exact:true}).click();
+  await page.getByRole('button',{name:'Edit video track',exact:true}).click();
   await page.getByRole('button',{name:'Add clip segment',exact:true}).click();
   await page.getByRole('spinbutton',{name:'Clip 1 start time in seconds',exact:true}).fill('1');
   await page.getByRole('spinbutton',{name:'Clip 1 end time in seconds',exact:true}).fill('2');

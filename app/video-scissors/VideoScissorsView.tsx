@@ -2,7 +2,8 @@
 
 import { useRef, useState } from 'react';
 import { MAX_MUTE_RANGES, type AudioMute } from '@/lib/video-scissors-audio';
-import { FRAME_ONLY_MESSAGE, MUTE_ONLY_MESSAGE, type SourceDiagnostics } from '@/lib/video-scissors';
+import { FRAME_ONLY_MESSAGE, MUTE_ONLY_MESSAGE, VIDEO_SCISSORS_LIMITS, type SourceDiagnostics } from '@/lib/video-scissors';
+import { TimelineRuler, TimelineTrack } from './VideoScissorsTimeline';
 import { ToolsLayout } from '@/components/ToolsLayout';
 import {
   Scissors,
@@ -17,8 +18,6 @@ import {
   Loader2,
   Volume2,
   VolumeX,
-  Play,
-  Pause,
 } from 'lucide-react';
 
 export interface VideoScissorsViewProps {
@@ -88,6 +87,9 @@ export default function VideoScissorsView({
   const [position, setPosition] = useState({ source: originalUrl, seconds: 0 });
   const [shownOriginalFor, showOriginalFor] = useState<string | null>(null);
   const [playingUrl, setPlayingUrl] = useState<string | null>(null);
+  const [selectedTrack, setSelectedTrack] = useState<'video' | 'audio'>('audio');
+  const [videoIndex, selectVideo] = useState(0);
+  const [audioIndex, selectAudio] = useState(0);
   const pendingPosition = useRef<number | null>(null);
   const playhead = position.source === originalUrl ? position.seconds : 0;
   const isEditedPreview = Boolean(previewUrl && shownOriginalFor !== previewUrl);
@@ -120,8 +122,34 @@ export default function VideoScissorsView({
   }, 0);
 
   const bands = (mute === 'all' ? [{ start: 0, end: duration }] : ranges)
+    .map((range, sourceIndex) => ({ ...range, sourceIndex }))
     .filter(({ start, end }) => Number.isFinite(start) && Number.isFinite(end) && end > start && duration > 0);
   const hasVideo = Boolean(fileName && duration > 0);
+  const currentVideo = Math.max(0, Math.min(videoIndex, segments.length - 1));
+  const currentAudio = Math.max(0, Math.min(audioIndex, ranges.length - 1));
+  const clipAtPlayhead = segments[currentVideo] ?? { start: 0, end: duration };
+  const muteAtPlayhead = mute === 'all' ? { start: 0, end: duration } : ranges[currentAudio];
+  const markTime = Number(playhead.toFixed(3));
+  const within = (range: { start: number; end: number } | undefined) =>
+    !!range && markTime > range.start && markTime < range.end;
+  const availableVideoSplit = canCut && !busy && segments.length < VIDEO_SCISSORS_LIMITS.maxClips && within(clipAtPlayhead);
+  const availableAudioSplit = canMute && !busy && ranges.length < MAX_MUTE_RANGES && within(muteAtPlayhead);
+  const splitVideo = () => {
+    if (!availableVideoSplit) return;
+    const pair = [{ start: clipAtPlayhead.start, end: markTime }, { start: markTime, end: clipAtPlayhead.end }];
+    onSegmentsChange(segments.length ? segments.flatMap((item, index) => index === currentVideo ? pair : [item]) : pair);
+    selectVideo(currentVideo + 1);
+    setSelectedTrack('video');
+  };
+  const splitAudio = () => {
+    if (!availableAudioSplit || !muteAtPlayhead) return;
+    const pair = [{ start: muteAtPlayhead.start, end: markTime }, { start: markTime, end: muteAtPlayhead.end }];
+    onMuteChange(mute === 'all' ? pair : ranges.flatMap((item, index) => index === currentAudio ? pair : [item]));
+    selectAudio(currentAudio + 1);
+    setSelectedTrack('audio');
+  };
+  const chooseVideoTrack = () => { if (canCut) setSelectedTrack('video'); };
+  const audioPanel = selectedTrack === 'audio' || !canCut;
   const canApply = !busy && (audioOnly ? canMute && (audioPending || !hasOutput) : canCut && segments.length > 0);
   const starterRange = () => {
     const start = Math.max(0, Math.min(duration - 1, playhead));
@@ -142,14 +170,17 @@ export default function VideoScissorsView({
 
   const handleAddSegment = () => {
     if (busy || !canCut) return;
-    const lastEnd = segments.length > 0 ? segments[segments.length - 1].end : 0;
-    const newStart = duration > 0 ? Math.min(lastEnd, duration) : lastEnd;
+    const lastEnd = segments.length > 0 ? segments[segments.length - 1].end : Math.min(playhead, Math.max(0, duration - 1));
+    const newStart = duration > 0 ? Math.min(lastEnd, Math.max(0, duration - 1)) : lastEnd;
     const defaultStep = 5;
     const newEnd = duration > 0 ? Math.min(newStart + defaultStep, duration) : newStart + defaultStep;
+    if (segments.length >= VIDEO_SCISSORS_LIMITS.maxClips) return;
     onSegmentsChange([
       ...segments,
-      { start: Number(newStart.toFixed(1)), end: Number(newEnd.toFixed(1)) },
+      { start: Number(newStart.toFixed(3)), end: duration > 0 ? Math.min(duration, Number(newEnd.toFixed(3))) : Number(newEnd.toFixed(3)) },
     ]);
+    selectVideo(segments.length);
+    setSelectedTrack('video');
   };
 
   const handleRemoveSegment = (index: number) => {
@@ -185,6 +216,9 @@ export default function VideoScissorsView({
                 pendingPosition.current = null;
                 showOriginalFor(null);
                 setFrameTime('0');
+                setSelectedTrack('audio');
+                selectVideo(0);
+                selectAudio(0);
                 onSelect(file);
               }
               e.target.value = '';
@@ -234,41 +268,45 @@ export default function VideoScissorsView({
             </div>
 
             <div className="rounded-xl bg-zinc-50 px-3 py-3">
-              <div className="mb-1 flex min-w-0 items-center gap-2">
-                <button type="button" onClick={() => {
+              <TimelineRuler time={playhead} duration={duration} playing={playing} clock={clock} onSeek={seekOriginal}
+                onPlay={() => {
                   const v = previewRef.current;
                   if (v?.paused) { void v.play().catch(() => setPlayingUrl(null)); }
                   else v?.pause();
-                }} aria-label={playing ? 'Pause video' : 'Play video'} className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg bg-zinc-900 text-white hover:bg-zinc-700">
-                  {playing ? <Pause size={17} aria-hidden="true" /> : <Play size={17} aria-hidden="true" />}
-                </button>
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-zinc-700">
-                    <label htmlFor="scissors-timeline" className="font-semibold">Original timeline</label>
-                    <span className="font-mono tabular-nums">{clock(playhead)}.{String(Math.floor((playhead % 1) * 10))} / {clock(duration)}</span>
-                  </div>
-                  <input id="scissors-timeline" type="range" min={0} max={duration} step="any" value={Math.min(duration, playhead)}
-                    onChange={event => seekOriginal(event.currentTarget.valueAsNumber)}
-                    aria-valuetext={`${playhead.toFixed(2)} seconds of ${duration.toFixed(2)} seconds`} className="block h-8 w-full cursor-pointer accent-zinc-900" />
-                </div>
+                }} />
+              <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-1.5" aria-label="Editable video and audio tracks">
+                <TimelineTrack kind="video" duration={duration} time={playhead} enabled={canCut}
+                  selected={!audioPanel ? currentVideo : null} onTrack={chooseVideoTrack}
+                  onRegion={(index, time) => { selectVideo(index); setSelectedTrack('video'); seekOriginal(time); }}
+                  onBoundary={segments.length && !busy ? (index, edge, value) => handleSegmentChange(index,edge,String(value)) : undefined}
+                  regions={(segments.length ? segments : [{start:0,end:duration}]).map((clip,index) => ({ ...clip, index,
+                    label:segments.length ? `Clip ${index + 1}` : 'Full video',
+                    accessibleName:segments.length ? `Select video clip ${index + 1}` : 'Select original video' }))} />
+                <TimelineTrack kind="audio" duration={duration} time={playhead} enabled={canMute}
+                  selected={audioPanel ? currentAudio : null} onTrack={() => setSelectedTrack('audio')}
+                  empty={canMute ? 'Original sound' : 'No editable audio'}
+                  onRegion={(index,time) => { selectAudio(index); setSelectedTrack('audio'); seekOriginal(time); }}
+                  onBoundary={ranges.length && !busy ? editBoundary : undefined}
+                  regions={bands.map(band => ({...band,index:band.sourceIndex,label:mute === 'all' ? 'Muted' : String(band.sourceIndex + 1),
+                    accessibleName:mute === 'all' ? 'Select whole-track mute' : `Select mute region ${band.sourceIndex + 1}`}))} />
               </div>
-              <div className="relative mx-1 h-2 overflow-hidden rounded bg-zinc-200" aria-hidden="true" data-testid="mute-track">
-                {bands.map((band, index) => {
-                  const start = Math.max(0, Math.min(duration, band.start));
-                  const end = Math.max(start, Math.min(duration, band.end));
-                  return <span key={index} className="absolute inset-y-0 bg-orange-600"
-                    style={{ left: `${start / duration * 100}%`, width: `${(end - start) / duration * 100}%` }} />;
-                })}
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {canCut && <button type="button" aria-label="Split selected video clip at playhead" disabled={!availableVideoSplit} onClick={splitVideo}
+                  className="min-h-10 rounded-md border border-zinc-300 bg-white px-2 text-xs font-semibold text-zinc-800 disabled:opacity-45">Split video</button>}
+                {canMute && <button type="button" aria-label="Split selected mute region at playhead" disabled={!availableAudioSplit} onClick={splitAudio}
+                  className="min-h-10 rounded-md border border-zinc-300 bg-white px-2 text-xs font-semibold text-zinc-800 disabled:opacity-45">Split mute region</button>}
+                {canMute && <button type="button" aria-label={mute === 'all' ? 'Keep audio on whole track' : 'Mute entire audio track'}
+                  onClick={() => { setSelectedTrack('audio'); selectAudio(0); onMuteChange(mute === 'all' ? [] : 'all'); }} disabled={busy}
+                  className="min-h-10 rounded-md border border-zinc-300 bg-white px-2 text-xs font-semibold text-zinc-800 disabled:opacity-45">
+                  {mute === 'all' ? 'Unmute track' : 'Mute track'}
+                </button>}
               </div>
-              <p className="mt-1.5 text-xs text-zinc-600">
-                {muting ? 'Orange marks selected silence.' : 'Move the playhead to pick where silence starts and ends.'}
-                {isEditedPreview && ' Scrubbing here switches to the original.'}
-              </p>
+              <p className="mt-1.5 text-xs text-zinc-600">{muting ? 'Orange = scheduled silence.' : 'Select a track or a region to edit it.'} {isEditedPreview && 'Scrubbing here switches to the original.'}</p>
             </div>
           </section>}
           <div className="min-w-0 space-y-3">
-            {hasVideo && <section className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5" aria-label="Audio edit and export">
-              {canMute ? <fieldset disabled={busy} className="min-w-0 space-y-3">
+            {hasVideo && <section className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5" aria-label="Edit tracks and export">
+              {canMute ? <fieldset hidden={!audioPanel} disabled={busy} className="min-w-0 space-y-3">
                 <legend className="mb-1 flex items-center gap-2 text-lg font-bold text-zinc-900"><Volume2 size={19} aria-hidden="true" /> Audio</legend>
                 <div className="flex flex-wrap items-center justify-between gap-1">
                   <p className="text-sm text-zinc-600">{segments.length ? 'Silence applies inside the clips you keep.' : 'Remove sound without shortening the video.'}</p>
@@ -279,13 +317,13 @@ export default function VideoScissorsView({
                     <label key={label} className="flex min-h-12 cursor-pointer items-center justify-center gap-1 rounded-lg border border-zinc-300 px-1 py-1 text-center text-xs font-semibold leading-tight text-zinc-700 has-checked:border-orange-600 has-checked:bg-orange-50 has-checked:text-orange-900 has-disabled:opacity-50">
                       <input type="radio" name="mute-mode" className="h-3.5 w-3.5 shrink-0 accent-orange-700"
                         checked={label === 'Keep audio' ? !muting : label === 'Mute all' ? mute === 'all' : ranges.length > 0}
-                        onChange={() => onMuteChange(label === 'Keep audio' ? [] : label === 'Mute all' ? 'all' : [starterRange()])} />
+                        onChange={() => { selectAudio(0); onMuteChange(label === 'Keep audio' ? [] : label === 'Mute all' ? 'all' : [starterRange()]); }} />
                       {label}
                     </label>
                   ))}
                 </div>
                 {ranges.map((range, index) => (
-                  <section key={index} className="space-y-2 rounded-xl border border-zinc-200 bg-zinc-50 p-2.5" aria-label={`Mute range ${index + 1}`}>
+                  <section key={index} className={`space-y-2 rounded-xl border bg-zinc-50 p-2.5 ${index === currentAudio ? 'border-orange-500' : 'border-zinc-200'}`} aria-label={`Mute range ${index + 1}`} onFocus={() => selectAudio(index)}>
                     <div className="flex flex-wrap items-center justify-between gap-1">
                       <p className="text-xs font-semibold text-zinc-800">Range {index + 1}</p>
                       <div className="flex items-center gap-1">
@@ -315,7 +353,7 @@ export default function VideoScissorsView({
                   </section>
                 ))}
                 {ranges.length > 0 && <button type="button" className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-zinc-300 px-3 text-sm font-semibold text-zinc-800 disabled:opacity-50"
-                  disabled={ranges.length >= MAX_MUTE_RANGES} onClick={() => onMuteChange([...ranges, starterRange()])}>
+                  disabled={ranges.length >= MAX_MUTE_RANGES} onClick={() => { selectAudio(ranges.length); onMuteChange([...ranges, starterRange()]); }}>
                   <Plus size={16} aria-hidden="true" /> Add mute range
                 </button>}
               </fieldset> : <div className="rounded-xl border border-orange-200 bg-orange-50 px-3 py-2.5 text-sm text-orange-950">
@@ -323,66 +361,21 @@ export default function VideoScissorsView({
                 <p className="mt-1">{diagnostics?.blocked ?? 'This source is available for preview and PNG export only.'}</p>
               </div>}
 
-              {canMute && !canCut && <p className="mt-3 text-xs text-zinc-700">{MUTE_ONLY_MESSAGE}</p>}
-              {canMute && <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-zinc-200 pt-3">
-                {audioPending && !busy && <p className="w-full text-xs font-medium text-orange-900" role="note">Changes not applied. Apply mute to preview them.</p>}
-                {hasOutput && !audioPending && !busy && <p className="flex w-full items-center gap-1.5 text-xs font-semibold text-emerald-800"><CheckCircle2 size={14} aria-hidden="true" /> Ready to download</p>}
-                {(audioOnly || segments.length > 0) && <button type="button" onClick={onCut} disabled={!canApply} aria-label={actionLabel === 'Cut Video' ? 'Cut video segments' : actionLabel}
-                  className="min-h-11 rounded-lg bg-orange-700 px-3 text-sm font-semibold text-white enabled:hover:bg-orange-800 disabled:opacity-45">
-                  {busy ? 'Processing…' : actionLabel}
-                </button>}
-                <button type="button" onClick={onDownload} disabled={!hasOutput || busy || audioPending} aria-label="Download MP4"
-                  className={`inline-flex min-h-11 items-center gap-1.5 rounded-lg px-3 text-sm font-semibold ${hasOutput && !audioPending && !busy ? 'bg-emerald-700 text-white hover:bg-emerald-800' : 'border border-zinc-200 text-zinc-600 disabled:opacity-50'}`}>
-                  <Download size={15} aria-hidden="true" /> Download MP4
-                </button>
-                {canUndo && <button type="button" onClick={onUndo} disabled={busy} aria-label="Undo cut and restore previous plan" className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-zinc-300 px-3 text-sm font-semibold text-zinc-800"><Undo2 size={15} aria-hidden="true" />Undo</button>}
-                <p className="w-full text-xs text-zinc-600">Planned length: {clock(plannedOutputDuration)}{segments.length ? ' · trimmed' : ' · full video'}</p>
-              </div>}
-            </section>}
-
-            {(busy || status) && <div role="status" aria-live="polite" className="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm text-zinc-700">
-              <span className="inline-flex items-center gap-2">{busy && <Loader2 size={15} className="animate-spin" aria-hidden="true" />}{status || 'Processing locally…'}</span>
-              {busy && <div className="mt-2 flex items-center gap-2">
-                <progress max={100} value={normalizedProgress} aria-label="Local processing progress" className="h-2 w-full accent-orange-700" />
-                <button type="button" onClick={onCancel} aria-label="Cancel processing" className="min-h-10 rounded-lg border border-zinc-300 bg-white px-3 text-sm font-semibold">Cancel</button>
-              </div>}
-            </div>}
-            {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-900">{error}</div>}
-            {frameOnly && !diagnostics?.blocked && <p className="rounded-xl bg-orange-50 p-3 text-sm text-orange-900">{FRAME_ONLY_MESSAGE}</p>}
-          {diagnostics && <details open={!canMute} className="min-w-0 rounded-xl border border-zinc-200 bg-zinc-50 p-3 text-sm text-zinc-800">
-            <summary className="cursor-pointer font-semibold">Source details · checked locally</summary>
-            {diagnostics.blocked && <p className="mt-2 font-medium text-orange-900">Why muting is unavailable: {diagnostics.blocked}</p>}
-            <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
-              <dt>Container</dt><dd>{diagnostics.container ?? 'Not detected'}</dd>
-              <dt>Video</dt><dd>{diagnostics.video?.toUpperCase() ?? 'Not detected'}{diagnostics.codecTag ? ` · ${diagnostics.codecTag}` : ''}{diagnostics.pixelFormat ? ` · ${diagnostics.pixelFormat}` : ''}{diagnostics.bitDepth ? ` · ${diagnostics.bitDepth}-bit` : ''}{diagnostics.color ? ` · ${diagnostics.color}` : ''}</dd>
-              <dt>Audio</dt><dd>{diagnostics.audio ?? 'Not detected'}{diagnostics.tracks ? ` · ${diagnostics.tracks.audio} track${diagnostics.tracks.audio === 1 ? '' : 's'}` : ''}</dd>
-              <dt>Resolution</dt><dd>{diagnostics.width && diagnostics.height ? `${diagnostics.width} × ${diagnostics.height}` : 'Not detected'}{diagnostics.fps ? ` · ${diagnostics.fps} fps` : ''}</dd>
-              <dt>Length/size</dt><dd>{diagnostics.duration ? `${diagnostics.duration.toFixed(2)} s · ` : ''}{(diagnostics.bytes / 1_000_000).toFixed(2)} MB</dd>
-            </dl>
-            <p className="mt-2 text-xs text-zinc-600">100 MB and 300 seconds maximum. Cut up to 1080p/30 fps. Compatible MOV can mute without cutting up to 4096 × 2160 pixels (or portrait equivalent) and 60 fps.</p>
-          </details>}
-
-          </div>
-        </section>
-        {hasVideo && <section aria-label="Other editing tools">
-          {canCut && (
-          <details open={segments.length > 0 ? true : undefined} className="mt-3 rounded-xl border border-zinc-200 bg-white p-4">
-            <summary className="cursor-pointer font-semibold text-zinc-900">Trim video · optional</summary>
-            <div className="mt-4 space-y-4">
+              {!audioPanel && canCut && <section className="space-y-4" aria-label="Video track editor">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
               <div>
                 <h2 className="text-lg font-bold text-zinc-900 flex items-center">
-                  Clips to keep
+                  Video
                 </h2>
                 <p className="text-xs text-zinc-500 mt-0.5">
-                  Every clip references original video seconds. Clips are spliced in order; a new cut replaces the plan.
+                  Keep selected parts of the original. Clips export in the order shown.
                 </p>
               </div>
 
               <button
                 type="button"
                 onClick={handleAddSegment}
-                disabled={busy || !canCut}
+                disabled={busy || !canCut || segments.length >= VIDEO_SCISSORS_LIMITS.maxClips}
                 aria-label="Add clip segment"
                 className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-zinc-900 hover:bg-zinc-800 text-white transition-colors disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
               >
@@ -395,9 +388,7 @@ export default function VideoScissorsView({
               <div className="p-8 border border-dashed border-zinc-200 rounded-2xl text-center space-y-2 bg-zinc-50/50">
                 <Scissors className="w-8 h-8 text-zinc-400 mx-auto" />
                 <p className="text-sm font-medium text-zinc-700">No clips planned yet</p>
-                <p className="text-xs text-zinc-500">
-                  Click &ldquo;Add Clip&rdquo; above to specify a start and end time in seconds.
-                </p>
+                <p className="text-xs text-zinc-600">Add a clip to mark what to keep, or split the full video at the playhead.</p>
               </div>
             ) : (
               <div className="space-y-2.5">
@@ -499,10 +490,57 @@ export default function VideoScissorsView({
                 })}
               </div>
             )}
-            </div>
-          </details>
+                {segments.length > 0 && <div className="flex flex-wrap gap-2">
+                  <button type="button" disabled={busy} onClick={() => handleSegmentChange(currentVideo,'start',String(markTime))}
+                    className="min-h-10 rounded-lg border border-zinc-300 px-2.5 text-xs font-semibold text-zinc-800">Clip {currentVideo + 1} start at playhead</button>
+                  <button type="button" disabled={busy} onClick={() => handleSegmentChange(currentVideo,'end',String(markTime))}
+                    className="min-h-10 rounded-lg border border-zinc-300 px-2.5 text-xs font-semibold text-zinc-800">Clip {currentVideo + 1} end at playhead</button>
+                  <button type="button" disabled={busy} onClick={() => { onSegmentsChange([]); selectVideo(0); }}
+                    className="min-h-10 rounded-lg px-2.5 text-xs font-semibold text-zinc-800 underline underline-offset-2">Keep full video</button>
+                </div>}
+              </section>}
+              {canMute && !canCut && <p className="mt-3 text-xs text-zinc-700">{MUTE_ONLY_MESSAGE}</p>}
+              {canMute && <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-zinc-200 pt-3">
+                {audioPending && !busy && <p className="w-full text-xs font-medium text-orange-900" role="note">Changes not applied. Apply mute to preview them.</p>}
+                {hasOutput && !audioPending && !busy && <p className="flex w-full items-center gap-1.5 text-xs font-semibold text-emerald-800"><CheckCircle2 size={14} aria-hidden="true" /> Ready to download</p>}
+                {(audioOnly || segments.length > 0) && <button type="button" onClick={onCut} disabled={!canApply} aria-label={actionLabel === 'Cut Video' ? 'Cut video segments' : actionLabel}
+                  className="min-h-11 rounded-lg bg-orange-700 px-3 text-sm font-semibold text-white enabled:hover:bg-orange-800 disabled:opacity-45">
+                  {busy ? 'Processing…' : actionLabel}
+                </button>}
+                <button type="button" onClick={onDownload} disabled={!hasOutput || busy || audioPending} aria-label="Download MP4"
+                  className={`inline-flex min-h-11 items-center gap-1.5 rounded-lg px-3 text-sm font-semibold ${hasOutput && !audioPending && !busy ? 'bg-emerald-700 text-white hover:bg-emerald-800' : 'border border-zinc-200 text-zinc-600 disabled:opacity-50'}`}>
+                  <Download size={15} aria-hidden="true" /> Download MP4
+                </button>
+                {canUndo && <button type="button" onClick={onUndo} disabled={busy} aria-label="Undo cut and restore previous plan" className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-zinc-300 px-3 text-sm font-semibold text-zinc-800"><Undo2 size={15} aria-hidden="true" />Undo</button>}
+                <p className="w-full text-xs text-zinc-600">Planned length: {clock(plannedOutputDuration)}{segments.length ? ' · trimmed' : ' · full video'}</p>
+              </div>}
+            </section>}
 
-          )}
+            {(busy || status) && <div role="status" aria-live="polite" className="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm text-zinc-700">
+              <span className="inline-flex items-center gap-2">{busy && <Loader2 size={15} className="animate-spin" aria-hidden="true" />}{status || 'Processing locally…'}</span>
+              {busy && <div className="mt-2 flex items-center gap-2">
+                <progress max={100} value={normalizedProgress} aria-label="Local processing progress" className="h-2 w-full accent-orange-700" />
+                <button type="button" onClick={onCancel} aria-label="Cancel processing" className="min-h-10 rounded-lg border border-zinc-300 bg-white px-3 text-sm font-semibold">Cancel</button>
+              </div>}
+            </div>}
+            {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-900">{error}</div>}
+            {frameOnly && !diagnostics?.blocked && <p className="rounded-xl bg-orange-50 p-3 text-sm text-orange-900">{FRAME_ONLY_MESSAGE}</p>}
+          {diagnostics && <details open={!canMute} className="min-w-0 rounded-xl border border-zinc-200 bg-zinc-50 p-3 text-sm text-zinc-800">
+            <summary className="cursor-pointer font-semibold">Source details · checked locally</summary>
+            {diagnostics.blocked && <p className="mt-2 font-medium text-orange-900">Why muting is unavailable: {diagnostics.blocked}</p>}
+            <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+              <dt>Container</dt><dd>{diagnostics.container ?? 'Not detected'}</dd>
+              <dt>Video</dt><dd>{diagnostics.video?.toUpperCase() ?? 'Not detected'}{diagnostics.codecTag ? ` · ${diagnostics.codecTag}` : ''}{diagnostics.pixelFormat ? ` · ${diagnostics.pixelFormat}` : ''}{diagnostics.bitDepth ? ` · ${diagnostics.bitDepth}-bit` : ''}{diagnostics.color ? ` · ${diagnostics.color}` : ''}</dd>
+              <dt>Audio</dt><dd>{diagnostics.audio ?? 'Not detected'}{diagnostics.tracks ? ` · ${diagnostics.tracks.audio} track${diagnostics.tracks.audio === 1 ? '' : 's'}` : ''}</dd>
+              <dt>Resolution</dt><dd>{diagnostics.width && diagnostics.height ? `${diagnostics.width} × ${diagnostics.height}` : 'Not detected'}{diagnostics.fps ? ` · ${diagnostics.fps} fps` : ''}</dd>
+              <dt>Length/size</dt><dd>{diagnostics.duration ? `${diagnostics.duration.toFixed(2)} s · ` : ''}{(diagnostics.bytes / 1_000_000).toFixed(2)} MB</dd>
+            </dl>
+            <p className="mt-2 text-xs text-zinc-600">100 MB and 300 seconds maximum. Cut up to 1080p/30 fps. Compatible MOV can mute without cutting up to 4096 × 2160 pixels (or portrait equivalent) and 60 fps.</p>
+          </details>}
+
+          </div>
+        </section>
+        {hasVideo && <section aria-label="Other editing tools">
           <details className="mt-3 space-y-3 rounded-xl border border-zinc-200 p-4">
             <summary className="cursor-pointer font-semibold text-zinc-900">Export PNG frame · optional</summary>
             <p className="text-sm text-zinc-600">Capture from the original source, even after cutting. Enter seconds or scrub the original preview. PNG stays in this browser; no ChatGPT connection needed.</p>

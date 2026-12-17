@@ -69,6 +69,19 @@ try{
   await slider.press('Home');
   await slider.press('ArrowRight');
   assert(Number(await slider.inputValue())>0);
+  await seek(2);
+  await page.getByRole('button',{name:'Edit video track',exact:true}).click();
+  await page.getByRole('button',{name:'Split selected video clip at playhead'}).click();
+  assert.equal(await page.getByTestId('video-track').locator('[data-region]').count(),2);
+  await page.getByRole('button',{name:'Select video clip 2',exact:true}).click();
+  await seek(4);
+  await page.getByRole('button',{name:'Clip 2 end at playhead',exact:true}).click();
+  assert.equal(Number(await page.getByLabel('Clip 2 end time in seconds',{exact:true}).inputValue()),4);
+  await page.getByRole('button',{name:'Resize video region 2 end'}).press('ArrowRight');
+  assert.equal(Number(await page.getByLabel('Clip 2 end time in seconds',{exact:true}).inputValue()),4.1);
+  await page.getByRole('button',{name:'Keep full video',exact:true}).click();
+  assert.equal(await page.getByRole('button',{name:'Select original video',exact:true}).count(),1);
+  await page.getByRole('button',{name:'Edit audio track',exact:true}).click();
   await page.getByRole('radio',{name:'Mute ranges',exact:true}).check();
   await seek(1.123);
   await page.getByRole('button',{name:'Set mute range 1 start at playhead'}).click();
@@ -76,11 +89,21 @@ try{
   await page.getByRole('button',{name:'Set mute range 1 end at playhead'}).click();
   assert.equal(Number(await page.getByLabel('Mute 1 start seconds').inputValue()),1.123);
   assert.equal(Number(await page.getByLabel('Mute 1 end seconds').inputValue()),2.789);
-  assert.equal(await page.getByTestId('mute-track').locator('span').count(),1);
-  await page.getByRole('button',{name:'Add mute range',exact:true}).click();
-  assert.equal(await page.getByTestId('mute-track').locator('span').count(),2);
+  await page.getByRole('button',{name:'Resize audio region 1 end'}).press('ArrowLeft');
+  assert.equal(Number(await page.getByLabel('Mute 1 end seconds').inputValue()),2.689);
+  await page.getByRole('button',{name:'Resize audio region 1 end'}).press('ArrowRight');
+  assert.equal(await page.getByTestId('mute-track').locator('[data-region]').count(),1);
+  await seek(2);
+  await page.getByRole('button',{name:'Split selected mute region at playhead'}).click();
+  assert.equal(await page.getByTestId('mute-track').locator('[data-region]').count(),2);
+  await page.getByRole('button',{name:'Select mute region 2',exact:true}).click();
   await page.getByRole('button',{name:'Remove mute range 2',exact:true}).click();
-  assert.equal(await page.getByTestId('mute-track').locator('span').count(),1);
+  await seek(2.789);
+  await page.getByRole('button',{name:'Set mute range 1 end at playhead'}).click();
+  await page.getByRole('button',{name:'Add mute range',exact:true}).click();
+  assert.equal(await page.getByTestId('mute-track').locator('[data-region]').count(),2);
+  await page.getByRole('button',{name:'Remove mute range 2',exact:true}).click();
+  assert.equal(await page.getByTestId('mute-track').locator('[data-region]').count(),1);
   const download=page.getByRole('button',{name:'Download MP4',exact:true});
   assert.equal(await download.isDisabled(),true);
   for(const width of [1366,390]){
@@ -88,12 +111,12 @@ try{
     const layout=await page.evaluate(()=>({
       page:document.documentElement.scrollWidth,
       player:document.querySelector('[aria-label="Preview and timeline"]').getBoundingClientRect().width,
-      audio:document.querySelector('[aria-label="Audio edit and export"]').getBoundingClientRect().width,
+      audio:document.querySelector('[aria-label="Edit tracks and export"]').getBoundingClientRect().width,
     }));
     assert(layout.page<=width && layout.player>240 && layout.audio>240);
     await page.evaluate(()=>new Promise(resolveFrame=>requestAnimationFrame(()=>requestAnimationFrame(resolveFrame))));
     await page.screenshot({path:join(output,`range-${width}.png`)});
-    if(width===390) await page.getByRole('region',{name:'Audio edit and export'}).screenshot({path:join(output,'mobile-audio.png')});
+    if(width===390) await page.getByRole('region',{name:'Edit tracks and export'}).screenshot({path:join(output,'mobile-audio.png')});
   }
   const save=async(name,status)=>{
     await page.getByRole('button',{name:'Apply mute',exact:true}).click();
@@ -118,7 +141,8 @@ try{
   };
   const levels=[pcm(mixed,.2,1),pcm(mixed,1.2,2.7),pcm(mixed,3,5.9)];
   assert(levels[0]>.02 && levels[1]===0 && levels[2]>.02);
-  await page.getByRole('radio',{name:'Mute all',exact:true}).check();
+  await page.getByRole('button',{name:'Mute entire audio track',exact:true}).click();
+  assert(await page.getByRole('radio',{name:'Mute all',exact:true}).isChecked());
   assert.equal(await download.isDisabled(),true);
   const all=await save('all.mp4','All audio muted. Preview or download your MP4.');
   assert.equal(pcm(all,0,5.9),0);
@@ -130,7 +154,7 @@ try{
   assert.equal(await page.getByRole('radio',{name:'Keep audio',exact:true}).isChecked(),true);
   assert.equal(await page.getByRole('button',{name:'Restore audio',exact:true}).isEnabled(),true);
   assert.deepEqual(bad,[]);
-  console.log({keyboardPicker:true,keyboardTimeline:true,playPause:true,markStartEnd:true,originalEdited:true,compactPx:390,desktopPx:1366,levels,mutedWhole:0,videoPacketHashes:'unchanged',outboundRequests:0});
+  console.log({keyboardPicker:true,keyboardTimeline:true,videoAndAudioLaneSplit:true,playPause:true,markStartEnd:true,originalEdited:true,compactPx:390,desktopPx:1366,levels,mutedWhole:0,videoPacketHashes:'unchanged',outboundRequests:0});
 }finally{
   await browser?.close();
   local?.server.close();

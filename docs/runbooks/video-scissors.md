@@ -14,11 +14,16 @@ See [frame export, timing and MCP-D qualification](video-scissors-frames.md).
 
 ## Muting audio
 
-- Choose MP4 or MOV, then **Mute all** or **Mute ranges** in the **Audio** panel.
-  For a range, scrub the **Original timeline** and use **Use playhead** beneath
-  Start or End. Numeric seconds are also editable. The orange strip represents
-  selected silence, not a waveform or a rendered preview. **Trim video** is
-  optional; leaving it alone keeps the full picture.
+- Choose MP4 or MOV. **Video** and **Audio** are two tracks for the same source,
+  with one original-time playhead. Select a track or a region to edit it.
+  Split the selected video clip at the playhead or set its start/end (the clips
+  are the parts kept in the export). **Keep full video** clears trims.
+- **Mute track** silences the whole source; choose **Mute ranges** for only part.
+  Select a mute region, split it at the playhead, or drag the active region’s edges.
+  Focus an edge then press Arrow Left/Right for a 0.1-second change (Shift: 1 second),
+  or set start/end with **Use playhead** or exact seconds. Orange maps scheduled silence, not a waveform
+  or rendered sound. Touch and keyboard users can use the original timeline,
+  labeled buttons and numeric time inputs.
 - Choose **Apply mute** (or **Cut & mute** when trimming), play the edited
   preview, then **Download MP4**. Switch Original/Edited to compare. Scrubbing
   the original timeline always takes you to original-source time. Unapplied
@@ -30,7 +35,13 @@ See [frame export, timing and MCP-D qualification](video-scissors-frames.md).
 - Browser workflow check: after `npm run build`, run
   `node scripts/video-scissors-ux.e2e.mjs` (Mac, Chrome and FFmpeg).
   It tests keyboard import/seek, play/pause, start/end, remove/reset, 390px and
-  1366px layouts, both mute outputs, original video packet hash and zero uploads.
+  1366px layouts, track selection/splitting, both mute outputs, original video packet hash and zero uploads.
+  The workspace adapts visual track/zone and playhead patterns from
+  [FrameCut](https://github.com/innosage-llc/framecut-web-editor),
+  [Diffusion Studio](https://github.com/diffusionstudio/editor),
+  [Kdenlive’s timeline](https://docs.kdenlive.org/en/user_interface/timeline.html) and
+  [LosslessCut’s marking workflow](https://github.com/mifi/lossless-cut/blob/master/docs/getting-started.md).
+  This editor still edits only the single selected source; it does not mix arbitrary tracks.
 - Up to 20 source-second intervals, start inclusive and end exclusive, rounded
   to microseconds. Overlap and adjacency coalesce. The mask runs after audio
   timestamp alignment and before clipping; repeated clips inherit it. AAC

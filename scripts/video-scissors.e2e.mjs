@@ -131,7 +131,7 @@ try {
     'stream=codec_name:stream_disposition=attached_pic', '-of', 'json', withPicture]));
   assert.equal(pictureInfo.streams.filter(stream => stream.codec_name === 'mjpeg' && stream.disposition.attached_pic === 1).length, 1);
   await page.locator('input[type=file]').setInputFiles(withPicture); await waitForSource();
-  if (!(await page.getByRole('button', { name: 'Add clip segment', exact: true }).isVisible())) await page.getByText('Trim video · optional',{exact:true}).click();
+  if (!(await page.getByRole('button', { name: 'Add clip segment', exact: true }).isVisible())) await page.getByRole('button',{name:'Edit video track',exact:true}).click();
   await page.getByRole('button', { name: 'Add clip segment', exact: true }).click();
   await start(1).fill('1'); await end(1).fill('3'); await cut.click();
   await page.waitForFunction(() => !document.querySelector('button[aria-label="Download MP4"]').disabled &&
@@ -146,11 +146,11 @@ try {
   assert.equal(await download.isDisabled(), true);
   results.attachedPictureUndo = 'PASS';
   await page.locator('input[type=file]').setInputFiles(source); await waitForSource();
-  if (!(await page.getByRole('button', { name: 'Add clip segment', exact: true }).isVisible())) await page.getByText('Trim video · optional',{exact:true}).click();
+  if (!(await page.getByRole('button', { name: 'Add clip segment', exact: true }).isVisible())) await page.getByRole('button',{name:'Edit video track',exact:true}).click();
   await page.getByRole('button', { name: 'Add clip segment', exact: true }).click();
   assert.ok(Math.abs(await duration() - 60) < 0.15);
   await start(1).fill('10'); await end(1).fill('25');
-  if (!(await page.getByRole('button', { name: 'Add clip segment', exact: true }).isVisible())) await page.getByText('Trim video · optional',{exact:true}).click();
+  if (!(await page.getByRole('button', { name: 'Add clip segment', exact: true }).isVisible())) await page.getByRole('button',{name:'Edit video track',exact:true}).click();
   await page.getByRole('button', { name: 'Add clip segment', exact: true }).click();
   await start(2).fill('40'); await end(2).fill('50');
   const cutStarted = Date.now();
@@ -199,7 +199,7 @@ try {
   await page.locator('input[type=file]').setInputFiles([]);
   await page.locator('input[type=file]').setInputFiles(source);
   await waitForSource();
-  if (!(await page.getByRole('button', { name: 'Add clip segment', exact: true }).isVisible())) await page.getByText('Trim video · optional',{exact:true}).click();
+  if (!(await page.getByRole('button', { name: 'Add clip segment', exact: true }).isVisible())) await page.getByRole('button',{name:'Edit video track',exact:true}).click();
   await page.getByRole('button', { name: 'Add clip segment', exact: true }).click();
   await start(1).fill('10'); await end(1).fill('15'); await cut.click();
   await page.waitForFunction(() => !document.querySelector('button[aria-label="Download MP4"]').disabled &&
@@ -212,7 +212,7 @@ try {
   command('ffmpeg', ['-v', 'error', '-y', '-i', source, '-itsoffset', '2', '-i', source,
     '-map', '0:v:0', '-map', '1:a:0', '-c', 'copy', '-t', '60', offsetInput]);
   await page.locator('input[type=file]').setInputFiles(offsetInput); await waitForSource();
-  if (!(await page.getByRole('button', { name: 'Add clip segment', exact: true }).isVisible())) await page.getByText('Trim video · optional',{exact:true}).click();
+  if (!(await page.getByRole('button', { name: 'Add clip segment', exact: true }).isVisible())) await page.getByRole('button',{name:'Edit video track',exact:true}).click();
   await page.getByRole('button', { name: 'Add clip segment', exact: true }).click();
   await start(1).fill('0'); await end(1).fill('10'); await cut.click();
   await page.waitForFunction(() => !document.querySelector('button[aria-label="Download MP4"]').disabled &&
