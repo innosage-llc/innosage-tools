@@ -1,4 +1,4 @@
-SideSend 桌边传 · Mac 房主 v0.3.4（测试）
+SideSend 桌边传 · Mac 房主 v0.3.5（测试）
 
 1. 需要 Node.js 22 或以上版本。如未安装，只从 https://nodejs.org/download 手动安装。
    不用装扩展，不用 npm install。ZIP 内只有启动脚本和本说明。

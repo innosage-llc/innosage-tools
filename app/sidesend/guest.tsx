@@ -5,6 +5,7 @@ import {
   ArrowDownLeft, ArrowRight, ArrowUpRight, Download, FileUp, Laptop,
   LockKeyhole, Radio, Smartphone, Wifi,
 } from "lucide-react";
+import { SIDE_SEND_COMPANY_ORIGIN, SIDE_SEND_PRODUCTION_ORIGIN, sideSendSite } from "@/lib/sidesend-sites.mjs";
 import { PeerChat, fileLimit, type ChatView, type Transfer } from "../lan-share/chat";
 import { useScreenAwake } from "../lan-share/screen-awake";
 import { connectGuest, type GuestState } from "./guest-session";
@@ -236,19 +237,25 @@ function clientPlatform(): Platform {
   return "other";
 }
 const serverPlatform = (): Platform => "other";
+const clientOrigin = () => location.origin;
+const serverOrigin = () => "";
+const official = SIDE_SEND_PRODUCTION_ORIGIN + "/tools/sidesend";
+type Site = "staging" | "production";
 
-function Install({ discoverExtension }: { discoverExtension: () => void }) {
+function Install({ site, discoverExtension }: { site: Site; discoverExtension: () => void }) {
   const platform = useSyncExternalStore(subscribePlatform, clientPlatform, serverPlatform);
+  const suffix = site === "production" ? "-prod-0.3.5" : "-0.3.5";
+  const windowsScript = "sidesend-host" + suffix + ".cmd";
   const downloads = [
-    { os: "mac", name: "macOS ZIP", href: "/tools/sidesend-lan-mac-0.3.4.zip" },
-    { os: "windows", name: "Windows 脚本", href: "/tools/sidesend-host-0.3.4.cmd" },
+    { os: "mac", name: "macOS ZIP", href: "/tools/sidesend-lan-mac" + suffix + ".zip" },
+    { os: "windows", name: "Windows 脚本", href: "/tools/" + windowsScript },
   ];
   if (platform === "windows") downloads.reverse();
   return (
     <section className={s.install}>
       <h2><Laptop size={22} aria-hidden />{platform === "mobile" ? "开房需要一台电脑" : "在电脑上开房间"}</h2>
-      {platform === "mobile" ? <p>手机无需安装，只负责加入。请在同一 Wi-Fi 下，用 Mac 或 Windows 电脑打开本页下载房主脚本。手机能否加入取决于浏览器和网络，iOS 与 Android 真机尚未验证。</p> : <>
-        <p>房主脚本 · v0.3.4 · 无需安装扩展，不需要 npm install</p>
+      {platform === "mobile" ? <p>手机无需安装，只负责加入。请在同一 Wi-Fi 下，用 Mac 或 Windows 电脑打开本页下载房主脚本。手机能否加入取决于浏览器和网络；iPhone 真机尚未验证。</p> : <>
+        <p>房主脚本 · v0.3.5 · 无需安装扩展，不需要 npm install</p>
         <div className={s.actions}>
           {downloads.map(item =>
             <a key={item.os} data-testid={"lan-host-" + item.os} className={s.button} download href={item.href}>
@@ -258,13 +265,13 @@ function Install({ discoverExtension }: { discoverExtension: () => void }) {
         <ol>
           <li>需要 Node.js 22 或以上版本。未安装时，先从 <a className={s.textLink} href="https://nodejs.org/download" target="_blank" rel="noreferrer">Node.js 官网</a>手动安装。</li>
           {platform !== "windows" && <li>Mac：解压 ZIP，双击 <code>start-mac.command</code>。如需从终端启动，进入解压文件夹后运行 <code>sh start-mac.command</code>，或查看包里的 README。</li>}
-          {platform !== "mac" && <li>Windows：无需解压，尝试双击下载的 <code>sidesend-host-0.3.4.cmd</code>。Windows 实机尚未验证。</li>}
+          {platform !== "mac" && <li>Windows：无需解压，尝试双击下载的 <code>{windowsScript}</code>。Windows 实机尚未验证。</li>}
           <li>看到「房间已开」后保持窗口打开，不用输入设备代号或批准加入。若系统明确阻止运行，请不要绕过保护。</li>
           <li>同一可信 Wi-Fi 下的设备打开本页，点「加入本地房间」。房主电脑也能收发：保持脚本运行，并在同一台电脑的浏览器里加入。</li>
         </ol>
         <p>同一局域网内的其他设备也可以加入。不要在公共 Wi-Fi 开房，也不要向身份未确认的设备发送敏感文件。最多 8 位访客，房间最长开放 30 分钟。</p>
       </>}
-      <details className={s.help} data-testid="extension-fallback">
+      {site === "staging" && <details className={s.help} data-testid="extension-fallback">
         <summary>旧版诊断：Chrome 扩展与测试匹配服务</summary>
         <p>只供旧版连通性诊断，原测试时段结束后可能不可用，不是本地房间的替代入口。此方式用网络出口 IP 临时匹配（IPv6 用 /64 网段），文件仍仅在设备间直传，不会自动启用。</p>
         {platform !== "mobile" && <>
@@ -278,7 +285,7 @@ function Install({ discoverExtension }: { discoverExtension: () => void }) {
           </ol>
         </>}
         <button data-testid="discover-extension" onClick={discoverExtension}>查找扩展房间</button>
-      </details>
+      </details>}
     </section>
   );
 }
@@ -298,6 +305,33 @@ const unusableInvite = "邀请无效或已过期，请向房主获取新链接�
 type InvitePreview = { invitation: LanJoin } | { error: string };
 
 export default function Guest() {
+  const origin = useSyncExternalStore(subscribePlatform, clientOrigin, serverOrigin);
+  const site = sideSendSite(origin);
+  if (site) return <LanGuest key={site} site={site} />;
+
+  const company = origin === SIDE_SEND_COMPANY_ORIGIN;
+  const resolving = origin === "";
+  // The export is shared by multiple origins. Mount no session, local-network
+  // permission, fragment parsing, or download UI until this exact origin is known.
+  return (
+    <div lang="zh-CN" className={s.page} data-testid="sidesend-entry-shell"
+      data-phase={resolving ? "loading" : company ? "handoff" : "unavailable"} aria-busy={resolving}>
+      <div className={s.heading}><h1>桌边传 <span>SideSend</span></h1></div>
+      <section className={s.nearby}>
+        <h2>{resolving ? "正在确认桌边传入口…" : company ? "在桌边传专用页面使用" : "这个地址不支持桌边传"}</h2>
+        {!resolving && <>
+          <p>{company ? "此页只是入口，不会访问你的局域网或开始传输。" : "仅在专用页面下载房主脚本或加入房间。"}</p>
+          <a className={s.button} data-testid="sidesend-production-entry" href={official}
+            referrerPolicy="no-referrer" rel="noreferrer">
+            打开桌边传 <ArrowRight size={17} aria-hidden />
+          </a>
+        </>}
+      </section>
+    </div>
+  );
+}
+
+function LanGuest({ site }: { site: Site }) {
   const [state, setState] = useState<GuestState | null>(null);
   const [mode, setMode] = useState<"lan" | "invite" | "extension">("lan");
   const [preview, setPreview] = useState<InvitePreview | null>(null);
@@ -461,7 +495,7 @@ export default function Guest() {
   }
 
   function discoverExtension() {
-    if (!leave()) return;
+    if (site !== "staging" || !leave()) return;
     setMode("extension");
     try {
       session.current = connectGuest(publisher(generation.current));
@@ -536,7 +570,7 @@ export default function Guest() {
     <div lang="zh-CN" data-testid="sidesend" data-phase={phase} className={s.page}>
       <div className={s.heading}>
         <h1>桌边传 <span>SideSend</span></h1>
-        <span className={s.stage}>测试版</span>
+        {site === "staging" && <span className={s.stage}>测试版</span>}
       </div>
 
       {preview && available ? (
@@ -621,7 +655,7 @@ export default function Guest() {
       {state?.notice && <p className={s.notice} data-testid="sidesend-notice" role="status">{state.notice}</p>}
       {state?.family && (phase === "finding" || phase === "closed") && <p className={s.muted} data-testid="discovery-family">匹配连接：{state.family}（不显示 IP）</p>}
       {panels.map(panel => <Device key={panel.id} panel={panel} />)}
-      {available && !preview && <Install discoverExtension={discoverExtension} />}
+      {available && !preview && <Install site={site} discoverExtension={discoverExtension} />}
       {joined && state?.forward && <ForwardPanel controller={state.forward} />}
       <Help />
     </div>

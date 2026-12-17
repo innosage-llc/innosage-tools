@@ -145,3 +145,43 @@ test('only joined host-machine socket receives short address and can request ori
   assert.deepEqual(await owner({t:'leave'}),{t:'end'});
   assert.deepEqual(await owner({t:'host-share'}),{t:'end'});
 });
+
+test('staging and production origins are strictly separate, including pinned and short joins', async t => {
+  const production = 'https://innosage-tools.pages.dev';
+  assert.throws(() => createRoom({site:'https://other.example'}), /invalid SideSend site/);
+  assert.throws(() => createRoom({site:'constructor'}), /invalid SideSend site/);
+  assert.throws(() => createRoom({site:null}), /invalid SideSend site/);
+
+  const stage = fixture(t);
+  const prod = fixture(t,{site:'production'});
+  const expected = {
+    stage: [stage, origin, [production], destination],
+    prod: [prod, production, [origin,alternate,'https://tools.innosage.co'],
+      production + '/tools/sidesend#sidesend=2.' + ip],
+  };
+  for (const [fixtureSite, ownOrigin, foreign, redirect] of Object.values(expected)) {
+    const { room, request } = fixtureSite;
+    const short = await request('/sidesend');
+    assert.equal(short.headers.location,redirect);
+    assert.equal(short.headers['access-control-allow-origin'],undefined);
+    assert.equal(short.body,'');
+    assert.equal((await request('/v1/hello',{source:ownOrigin})).headers['access-control-allow-origin'],ownOrigin);
+    const preflight = source => request('/v1/session',{
+      source,method:'OPTIONS',headers:{'access-control-request-method':'POST','access-control-request-headers':'content-type'},
+    });
+    assert.equal((await preflight(ownOrigin)).headers['access-control-allow-origin'],ownOrigin);
+    const invite = room.invitation();
+    for (const source of foreign) {
+      for (const host of [HOST,numeric]) {
+        const forbidden = await request('/v1/hello',{source,host});
+        assert.equal(forbidden.status,403);
+        assert.equal(forbidden.headers['access-control-allow-origin'],undefined);
+      }
+      assert.equal((await preflight(source)).status,403);
+      await client(room,request,{ source })({t:'apply',invite:invite.token},403);
+      await client(room,request,{ source })({t:'apply',locator:1},403);
+    }
+    assert.equal((await client(room,request,{source:ownOrigin})({t:'apply',invite:invite.token})).t,'ready');
+    assert.equal((await client(room,request,{source:ownOrigin})({t:'apply',locator:1})).t,'ready');
+  }
+});

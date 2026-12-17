@@ -2,7 +2,7 @@
 import { networkInterfaces } from 'node:os';
 import { stdin } from 'node:process';
 import { advertise } from './mdns.mjs';
-import { createRoom, PORT } from './room.mjs';
+import { createRoom, PORT, siteConfig } from './room.mjs';
 import { pickLanLink } from './lan-link.mjs';
 import { validSdp } from './sidesend-sdp.mjs';
 
@@ -15,7 +15,10 @@ if (!stdin.isTTY) {
   process.exit(1);
 }
 
-console.log('SideSend · 桌边传 LAN 房主 v0.3.4（测试）');
+// prepare-sidesend.py replaces this one literal in production packages.
+const site = 'staging';
+const entry = siteConfig(site).origin + '/tools/sidesend';
+console.log('SideSend · 桌边传 LAN 房主 v0.3.5' + (site === 'staging' ? '（测试）' : ''));
 const link = pickLanLink(networkInterfaces(), process.platform);
 if (link.issue) {
   console.error(link.issue === 'ambiguous' ? '发现多个可用网络接口，未自动开房。请用只有一个局域网接口的房主电脑。'
@@ -23,7 +26,7 @@ if (link.issue) {
   process.exit(1);
 }
 const life = 30 * 60 * 1000;
-const room = createRoom({ sameSubnet: link.sameSubnet, validateSdp: validSdp, life, inviteAddress: link.address, forward: true, short: true });
+const room = createRoom({ sameSubnet: link.sameSubnet, validateSdp: validSdp, life, inviteAddress: link.address, forward: true, short: true, site });
 let stop;
 let deadline;
 let tick;
@@ -56,7 +59,7 @@ try {
     lastInvitationUntil = current.until;
     const { ip, key, token, until } = current;
     console.log('找不到房间时，把下面的链接发给同一可信网络的访客。最多有效 8 分钟，过期请使用窗口里的新链接。不要公开分享：');
-    console.log('https://staging.innosage-tools.pages.dev/tools/sidesend#sidesend=1.' + [ip,key,token,until].join('~'));
+    console.log(entry + '#sidesend=1.' + [ip,key,token,until].join('~'));
   }
   reportInvitation();
   tick = setInterval(() => {

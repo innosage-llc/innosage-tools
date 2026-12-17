@@ -201,3 +201,28 @@ from Chromium presentation tests.
 - For a phone, the host can explicitly display the mobile QR. Its image is generated locally using the original pinned invite and its actual expiry. Do not share it outside the trusted LAN.
 
 The exact local `/sidesend` GET redirects to one allowed HTTPS origin with a private IPv4 locator in the fragment, with no key, secret or file. The hosted app clears the fragment and does not contact that node until explicit acceptance. The short locator is open-room admission on a trusted same subnet, like nearby discovery, not host authentication or room pinning. A replacement room at the same address may be different. The original approved-Origins/subnet/Host checks, encrypted admission, full pinned invitation, direct-first route and per-file acceptance are unchanged. Windows and iPhone/browser execution need independent physical evidence.
+
+## v0.3.5 release wiring: separate browsing origins
+
+The same static release export is staged and promoted without rebuilding. Only
+`https://innosage-tools.pages.dev/tools/sidesend` runs production SideSend. The
+corporate site's canonical tool page is a fixed, user-activated handoff to
+that exact dedicated Tools page; it does not mount a LAN client, request LAN
+permission, forward an incoming fragment, offer a launcher, or run a room.
+The two approved staging sites retain their staging behavior. Other origins,
+including the immutable/hash preview, cannot start LAN operations.
+
+Staging and public launchers are built deterministically from the same source
+but are separate downloads. A staging launcher accepts only the two exact
+staging Origins, and a public launcher accepts only the exact dedicated
+production Origin. Each pins its own short-address HTTPS destination and full
+invitation target; using the wrong launcher fails rather than falling back.
+No new DNS, cloud service, tracking or all-company LAN allowlist is needed.
+
+Before publishing: stage the exact export, verify stage Mac/Win links and
+company/production origin behavior in the isolated export browser fixtures,
+and obtain explicit acceptance of that exact artifact. After a separately
+authorized promotion, verify both the corporate handoff and dedicated public
+page, the exact downloadable production package digests, and fresh production
+Chrome LAN permission/join and one accepted test file before claiming the new
+production flow works. Stage site permission cannot authorize the new origin.

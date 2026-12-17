@@ -3,8 +3,9 @@ import { LanForward } from "./guest-lan-forward";
 import type { GuestState } from "./guest-session";
 import { privateV4, readLanInvitation, type LanInvitation, type LanJoin, type LanLinkTransport } from "./guest-join-link";
 
+import { sideSendSite } from "@/lib/sidesend-sites.mjs";
+
 const base = "http://sidesend.local:48862/v1/";
-const origins = new Set(["https://staging.innosage-tools.pages.dev", "https://tools-staging.innosage.co"]);
 const badNetwork = "未收到可验证的本地房主回应（D1）。请确认房主脚本仍在运行，设备连的是同一个可信 Wi-Fi。若浏览器弹出本站的本地网络权限提示，请先回应再重试。不会改用云端匹配。";
 const permittedNetwork = "本站已获浏览器本地网络权限，但未收到可验证的房主回应（D1）。请确认房主电脑与访客连的是同一个可信 Wi-Fi，且房间已打开。访客 Wi-Fi、设备隔离或 VPN 可能挡住发现。不会改用云端匹配。";
 const deniedNetwork = "浏览器拒绝了本站的本地网络访问（D1）。只有信任此网络和本站时，才在本站的站点权限中允许后重试。不会改用云端匹配。";
@@ -61,7 +62,7 @@ function iv(seq: number) {
 }
 
 async function readJSON(path: "hello" | "session" | "forward", request: RequestInit, signal: AbortSignal, max: number): Promise<Message> {
-  check(origins.has(location.origin) && isSecureContext);
+  check(sideSendSite(location.origin) && isSecureContext);
   const options: RequestInit & { targetAddressSpace: "local" } = {
     ...request, targetAddressSpace: "local", mode: "cors", cache: "no-store", credentials: "omit",
     redirect: "error", referrerPolicy: "no-referrer", signal,
@@ -145,7 +146,7 @@ export async function findLanHostFromLink(
   const guard = AbortSignal.any([signal, AbortSignal.timeout(timeout)]);
   let hello: Message;
   try {
-    check(origins.has(location.origin) && isSecureContext && typeof RTCPeerConnection === "function" && crypto.subtle);
+    check(sideSendSite(location.origin) && isSecureContext && typeof RTCPeerConnection === "function" && crypto.subtle);
     hello = await link.request("hello", undefined, guard, 512);
   } catch {
     if (expiredInvite()) throw new LanInvitationError(invalidInvitation);

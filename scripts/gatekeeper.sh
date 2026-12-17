@@ -75,6 +75,7 @@ echo "🔎 Verifying the exported /tools SEO contract..."
 npm run test:seo
 echo "🔎 Checking consented local-only SideSend forwarding in Chromium..."
 node scripts/sidesend-forward-ui.mjs
+node scripts/sidesend-lan-ui.mjs
 echo "🔎 Checking shipped Tools privacy in a browser..."
 node scripts/verify-tools-privacy.mjs
 npm --prefix workers/video-scissors-mcp run test:assets

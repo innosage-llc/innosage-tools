@@ -4,8 +4,20 @@ import { isIPv4 } from 'node:net';
 
 export const HOST = 'sidesend.local:48862';
 export const PORT = 48862;
-const STAGING_SIDE_SEND = 'https://staging.innosage-tools.pages.dev/tools/sidesend';
-const ORIGINS = new Set(['https://staging.innosage-tools.pages.dev', 'https://tools-staging.innosage.co']);
+const staging = Object.freeze({
+  origin: 'https://staging.innosage-tools.pages.dev',
+  origins: Object.freeze(['https://staging.innosage-tools.pages.dev', 'https://tools-staging.innosage.co']),
+});
+const production = Object.freeze({
+  origin: 'https://innosage-tools.pages.dev',
+  origins: Object.freeze(['https://innosage-tools.pages.dev']),
+});
+
+export function siteConfig(site) {
+  if (site === 'staging') return staging;
+  if (site === 'production') return production;
+  throw new Error('invalid SideSend site');
+}
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const limit = 12_000;
 const forwardLimit = 136_000;
@@ -48,7 +60,9 @@ function readRequest(req, max = limit) {
   });
 }
 
-export function createRoom({ sameSubnet, validateSdp, refused = () => {}, life = 1_800_000, inviteAddress, forward = false, short = false } = {}) {
+export function createRoom({ sameSubnet, validateSdp, refused = () => {}, life = 1_800_000, inviteAddress, forward = false, short = false, site = 'staging' } = {}) {
+  const { origin, origins } = siteConfig(site);
+  const entry = origin + '/tools/sidesend';
   forward = forward === true;
   if (inviteAddress !== undefined && !privateV4(inviteAddress)) throw Error('invalid invite address');
   const inviteHost = inviteAddress ? inviteAddress + ':' + PORT : null;
@@ -344,11 +358,11 @@ export function createRoom({ sameSubnet, validateSdp, refused = () => {}, life =
       const now = performance.now();
       if (now - shortWindow >= 10_000) { shortWindow = now; shortBudget = 0; }
       if (++shortBudget > 32) return reply(429);
-      res.writeHead(303, { Location: STAGING_SIDE_SEND + '#sidesend=2.' + inviteAddress });
+      res.writeHead(303, { Location: entry + '#sidesend=2.' + inviteAddress });
       res.end();
       return;
     }
-    if ((!numeric && req.headers.host !== HOST) || !ORIGINS.has(req.headers.origin) || !sameSubnet?.(req.socket.remoteAddress)) return reply(403);
+    if ((!numeric && req.headers.host !== HOST) || !origins.includes(req.headers.origin) || !sameSubnet?.(req.socket.remoteAddress)) return reply(403);
     res.setHeader('Access-Control-Allow-Origin', req.headers.origin);
     res.setHeader('Vary', 'Origin');
     if (!alive()) return reply(410);

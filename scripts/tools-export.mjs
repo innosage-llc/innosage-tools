@@ -2,13 +2,18 @@ import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { SIDE_SEND_PRODUCTION_ORIGIN, SIDE_SEND_STAGING_ORIGIN, SIDE_SEND_STAGING_ALIAS } from '../lib/sidesend-sites.mjs';
+const sideSendFrames = [SIDE_SEND_STAGING_ORIGIN, SIDE_SEND_STAGING_ALIAS, SIDE_SEND_PRODUCTION_ORIGIN]
+  .map(site => site + '/tools/sidesend-link/').join(' ');
 
 const sideSendVersion = JSON.parse(readFileSync(new URL('../extensions/sidesend-host/manifest.json', import.meta.url), 'utf8')).version;
 if (!/^\d+\.\d+\.\d+$/.test(sideSendVersion)) throw new Error('Invalid SideSend host version');
 export const sideSendBundles = new Set([
   'sidesend-host-' + sideSendVersion + '.zip',
-  'sidesend-lan-mac-0.3.4.zip',
-  'sidesend-host-0.3.4.cmd',
+  'sidesend-lan-mac-0.3.5.zip',
+  'sidesend-host-0.3.5.cmd',
+  'sidesend-lan-mac-prod-0.3.5.zip',
+  'sidesend-host-prod-0.3.5.cmd',
 ]);
 
 export const toolDocuments = [
@@ -32,7 +37,7 @@ export function documentPolicy(html, connectToGitHub = false, sideSend = false) 
     "media-src 'self' blob: data:",
     "font-src 'self'",
     `connect-src 'self' blob:${connectToGitHub ? ' https://api.github.com' : ''}${sideSend ? ' wss://innosage-sidesend-staging.innosage-draft.workers.dev http://sidesend.local:48862' : ''}`,
-    ...(sideSend ? ["frame-src https://staging.innosage-tools.pages.dev/tools/sidesend-link/ https://tools-staging.innosage.co/tools/sidesend-link/"] : []),
+    ...(sideSend ? [`frame-src ${sideSendFrames}`] : []),
     "worker-src 'self' blob:",
     "base-uri 'none'",
     "form-action 'none'",
@@ -72,7 +77,7 @@ export function applyExportPolicy(directory) {
 export function makeAssetManifest(directory, release) {
   const files = {};
   for (const entry of readdirSync(directory, { recursive: true }).sort()) {
-    if (/^sidesend-(?:host|lan-mac|lan-windows)-\d+\.\d+\.\d+\.(?:zip|command|cmd)$/.test(entry) && !sideSendBundles.has(entry)) {
+    if (/^sidesend-(?:host|lan-mac|lan-windows)-(?:prod-)?\d+\.\d+\.\d+\.(?:zip|command|cmd)$/.test(entry) && !sideSendBundles.has(entry)) {
       throw new Error('Unexpected stale SideSend package in export: ' + entry);
     }
     const isDocument = toolDocuments.some(document => entry === `${document}.html`);

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { sideSendHome } from "@/lib/sidesend-sites.mjs";
 import { readLanInvitation, type LanInvitation } from "./guest-join-link";
 import s from "./guest.module.css";
 import share from "./guest-share-panel.module.css";
@@ -10,7 +11,6 @@ type Props = {
   requestInvite: () => Promise<LanInvitation>;
 };
 
-const canonical = "https://staging.innosage-tools.pages.dev/tools/sidesend";
 const inviteWindow = 8 * 60_000;
 const unavailable = "无法生成二维码。请确认这里是开房电脑、房主脚本仍在运行，再试一次。";
 type QR = { png: string; until: number };
@@ -22,7 +22,7 @@ function privateAddress(value: string) {
     (a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168));
 }
 
-async function inviteURL(value: LanInvitation, address: string) {
+async function inviteURL(value: LanInvitation, address: string, canonical: string) {
   if (!value || value.ip !== address || typeof value.key !== "string" || typeof value.token !== "string" ||
       !Number.isSafeInteger(value.until) || value.until - Date.now() > inviteWindow + 1000) throw new Error(unavailable);
   const fragment = "#sidesend=1." + [value.ip, value.key, value.token, value.until].join("~");
@@ -91,7 +91,9 @@ function PrivateShare({ address, requestInvite }: Props) {
     setBusy(true);
     setInfo("");
     try {
-      const invite = await inviteURL(await requestInvite(), address);
+      const canonical = sideSendHome(location.origin);
+      if (!canonical) throw new Error(unavailable);
+      const invite = await inviteURL(await requestInvite(), address, canonical);
       if (version !== generation.current) return;
       if (invite.until <= Date.now()) {
         setInfo("二维码已过期，可重新生成。");

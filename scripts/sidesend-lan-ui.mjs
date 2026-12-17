@@ -7,9 +7,13 @@ import { readFile } from 'node:fs/promises';
 import { resolve, extname } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import { chromium } from 'playwright';
+import jsQR from 'jsqr';
+import pngjs from 'pngjs';
+import { SIDE_SEND_PRODUCTION_ORIGIN, SIDE_SEND_COMPANY_ORIGIN, SIDE_SEND_STAGING_ORIGIN,
+  SIDE_SEND_PAGE, sideSendSite, sideSendHome } from '../lib/sidesend-sites.mjs';
 
-const origin = 'https://staging.innosage-tools.pages.dev';
-const url = origin + '/tools/sidesend';
+const origin = SIDE_SEND_STAGING_ORIGIN;
+const url = origin + SIDE_SEND_PAGE;
 const website = process.argv[2];
 if (website && website !== url) throw Error('Use only canonical SideSend staging');
 const simulated = !website;
@@ -17,9 +21,12 @@ const base = 'http://sidesend.local:48862/v1/';
 const mime = {'.html':'text/html; charset=utf-8','.css':'text/css','.js':'text/javascript','.woff2':'font/woff2','.png':'image/png','.zip':'application/zip'};
 const hash = b => createHash('sha256').update(b).digest('hex');
 const id = 'c8bc921f-4172-4bc5-84d7-aa69193ff075';
+const fixtureAddress = '192.168.41.21';
+const prodFixtureToken = 'C'.repeat(32);
+let prodFixtureInvite = null;
 const browser = await chromium.launch({ channel: 'chromium' });
 
-function syntheticRoom(kind, calls) {
+function syntheticRoom(kind, calls, scopeOrigin = origin) {
   const host = createECDH('prime256v1');
   const hostRaw = host.generateKeys();
   let seq = 0;
@@ -28,7 +35,7 @@ function syntheticRoom(kind, calls) {
     const request = route.request();
     const isHello = request.url() === base + 'hello';
     if (request.method() === 'OPTIONS') return route.fulfill({status: 204, headers: {
-      'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': isHello ? 'GET' : 'POST',
+      'Access-Control-Allow-Origin': scopeOrigin, 'Access-Control-Allow-Methods': isHello ? 'GET' : 'POST',
       'Access-Control-Allow-Headers': 'Content-Type',
     } });
     assert.equal(request.method(), isHello ? 'GET' : 'POST');
@@ -36,7 +43,7 @@ function syntheticRoom(kind, calls) {
     if (isHello && kind === 'missing') return route.abort();
     if (isHello && kind === 'cancelled') await pause(1000);
     if (isHello && kind === 'delayed') await pause(12_500);
-    const respond = body => route.fulfill({ json: body, headers: {'Access-Control-Allow-Origin': origin} });
+    const respond = body => route.fulfill({ json: body, headers: {'Access-Control-Allow-Origin': scopeOrigin} });
     if (isHello) {
       const reply = { v: 1, key: hostRaw.toString('base64url') };
       if (kind !== 'old') reply.admission = 'auto';
@@ -57,10 +64,18 @@ function syntheticRoom(kind, calls) {
     const decipher = createDecipheriv('aes-256-gcm', keys[0], nonce);
     decipher.setAuthTag(ciphertext.subarray(-16));
     const actual = JSON.parse(Buffer.concat([decipher.update(ciphertext.subarray(0,-16)), decipher.final()]));
-    const expected = envelope.seq === 0 ? 'apply' : actual.t === 'leave' ? 'leave' : 'poll';
+    const expected = envelope.seq === 0 ? 'apply'
+      : kind === 'production' && actual.t === 'host-share' ? 'host-share'
+      : actual.t === 'leave' ? 'leave' : 'poll';
     assert.deepEqual(actual, { t: expected });
-    const reply = expected === 'apply' ? {t:'ready', id, until: Date.now() + 60_000}
+    let reply = expected === 'apply' ? {t:'ready', id, until: Date.now() + 60_000,
+      ...(kind === 'production' ? {shortAddress:fixtureAddress} : {})}
       : expected === 'leave' ? {t:'end'} : envelope.seq === 1 ? {t:'approved'} : {t:'pong'};
+    if(expected === 'host-share') {
+      const key=hostRaw.toString('base64url'),until=Date.now()+60_000;
+      prodFixtureInvite = sideSendHome(scopeOrigin)+'#sidesend=1.'+[fixtureAddress,key,prodFixtureToken,until].join('~');
+      reply = {t:'host-share',ip:fixtureAddress,key,token:prodFixtureToken,until};
+    }
     const key = kind === 'rotated' ? Buffer.alloc(32, 1) : keys[1];
     const cipher = createCipheriv('aes-256-gcm', key, nonce);
     return respond({ seq: envelope.seq,
@@ -68,7 +83,7 @@ function syntheticRoom(kind, calls) {
   };
 }
 
-async function setup({ ua, width, permission, kind }) {
+async function setup({ ua, width, permission, kind, scopeOrigin = origin }) {
   const context = await browser.newContext({ userAgent: ua, acceptDownloads: true, viewport: { width, height: 900 } });
   const calls = [];
   const failures = [];
@@ -95,7 +110,7 @@ async function setup({ ua, width, permission, kind }) {
       return nativeFetch(input, init);
     };
   }, permission);
-  const room = syntheticRoom(kind, calls);
+  const room = syntheticRoom(kind, calls, scopeOrigin);
   await context.route('**/*', async route => {
     const dest = new URL(route.request().url());
     if (dest.href === base + 'hello' || dest.href === base + 'session') {
@@ -106,7 +121,7 @@ async function setup({ ua, width, permission, kind }) {
       }
       return;
     }
-    if (dest.origin !== origin || !dest.pathname.startsWith('/tools/') || !['GET','HEAD'].includes(route.request().method())) {
+    if (dest.origin !== scopeOrigin || !dest.pathname.startsWith('/tools/') || !['GET','HEAD'].includes(route.request().method())) {
       leaks++;
       return route.abort();
     }
@@ -120,7 +135,7 @@ async function setup({ ua, width, permission, kind }) {
   });
   const page = await context.newPage();
   page.on('websocket', () => leaks++);
-  await page.goto(url);
+  await page.goto(scopeOrigin + SIDE_SEND_PAGE);
   await page.getByTestId('sidesend').waitFor();
   await page.waitForFunction(() => window.__permissionQueries.includes('local-network'));
   return { context, page, calls, clean: async () => {
@@ -151,7 +166,7 @@ try {
       await item.getByText('此设备', {exact:false}).waitFor();
       assert.match(await item.innerText(), /此设备/);
       assert.doesNotMatch(await p.getByTestId('lan-host-'+other).innerText(), /此设备/);
-      const script = os === 'mac' ? 'sidesend-lan-mac-0.3.4.zip' : 'sidesend-host-0.3.4.cmd';
+      const script = os === 'mac' ? 'sidesend-lan-mac-0.3.5.zip' : 'sidesend-host-0.3.5.cmd';
       assert.equal(await item.getAttribute('href'), '/tools/'+script);
       if (simulated) assert.equal(hash(await readFile('out/'+script)), hash(await readFile('public/'+script)));
       else {
@@ -249,4 +264,79 @@ try {
     await clean();
   }
   console.log('PASS short address is optional, fixed RFC1918 and inert before opt-in');
+  if (simulated) {
+    const productionHome = SIDE_SEND_PRODUCTION_ORIGIN + SIDE_SEND_PAGE;
+    assert.equal(sideSendHome(SIDE_SEND_PRODUCTION_ORIGIN), productionHome);
+    for (const rejected of [SIDE_SEND_COMPANY_ORIGIN,'https://www.innosage.co','https://x.innosage-tools.pages.dev',
+      'https://innosage-tools.pages.dev.invalid','http://innosage-tools.pages.dev']) {
+      assert.equal(sideSendSite(rejected),null);
+      assert.equal(sideSendHome(rejected),null);
+    }
+    for (const surface of [SIDE_SEND_COMPANY_ORIGIN, 'https://fixture-preview.innosage-tools.pages.dev']) {
+      const context=await browser.newContext({serviceWorkers:'allow'});
+      const bad=[];
+      await context.addInitScript(() => {
+        const call = navigator.permissions.query.bind(navigator.permissions);
+        window.__lanAttempts = 0;
+        navigator.permissions.query = request => {
+          if(request.name==='local-network')window.__lanAttempts++;
+          return call(request);
+        };
+      });
+      try {
+        await context.route('**/*',async route=>{
+          const u = new URL(route.request().url());
+          if(u.origin!==surface || !u.pathname.startsWith('/tools/')) {
+            bad.push(u.origin);
+            return route.abort();
+          }
+          const rel=u.pathname===SIDE_SEND_PAGE?'sidesend.html':u.pathname.slice(7);
+          if(!/^[\w./-]+$/.test(rel)||rel.split('/').includes('..'))return route.abort();
+          try {return route.fulfill({contentType:mime[extname(rel)]||'application/octet-stream',body:await readFile(resolve('out',rel))});}
+          catch {return route.abort();}
+        });
+        const page=await context.newPage();
+        const knownFragment='#sidesend=2.192.168.41.21';
+        await page.goto(surface+SIDE_SEND_PAGE+knownFragment);
+        const handoff=page.getByTestId('sidesend-production-entry');
+        await handoff.waitFor();
+        assert.equal(await handoff.getAttribute('href'),productionHome);
+        assert.equal(await page.getByTestId('discover').count(),0);
+        assert.equal(await page.getByTestId('invite-join').count(),0);
+        assert.equal(await page.evaluate(()=>window.__lanAttempts),0);
+        assert.equal(await page.evaluate(async()=>(await navigator.serviceWorker.getRegistrations()).length),0);
+        assert.equal(new URL(page.url()).origin,surface,'No ambient origin redirect');
+        assert.deepEqual(bad,[]);
+      } finally { await context.close(); }
+    }
+    const {page,calls,clean}=await setup({
+      ua:'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/537.36 Chrome/159.0.0.0 Safari/537.36',
+      width:1180,permission:'granted',kind:'production',scopeOrigin:SIDE_SEND_PRODUCTION_ORIGIN,
+    });
+    const mac=page.getByTestId('lan-host-mac');
+    await mac.getByText('此设备',{exact:false}).waitFor();
+    assert.equal(await mac.getAttribute('href'),'/tools/sidesend-lan-mac-prod-0.3.5.zip');
+    assert.equal(await page.getByTestId('lan-host-windows').getAttribute('href'),'/tools/sidesend-host-prod-0.3.5.cmd');
+    assert.equal(await page.getByTestId('extension-fallback').count(),0);
+    assert.deepEqual(calls,[]);
+    await page.getByTestId('discover').click();
+    await page.locator('[data-testid=sidesend][data-phase=joined]').waitFor();
+    assert.deepEqual(calls.slice(0,3),['GET','POST','POST']);
+    assert.equal(await page.getByTestId('host-share-address').inputValue(),fixtureAddress+':48862/sidesend');
+    assert.equal(await page.getByTestId('host-share-qr').count(),0);
+    assert.equal(prodFixtureInvite,null,'No bearer requested before explicit show-QR action');
+    await page.getByTestId('host-share-show-qr').click();
+    const qr=page.getByTestId('host-share-qr').locator('img');
+    await qr.waitFor();
+    const img=await qr.getAttribute('src');
+    assert.match(img,/^data:image\/png;base64,/);
+    const raster=pngjs.PNG.sync.read(Buffer.from(img.split(',')[1],'base64'));
+    const read=jsQR(new Uint8ClampedArray(raster.data),raster.width,raster.height);
+    assert.equal(read?.data,prodFixtureInvite);
+    assert.ok(read?.data.startsWith(productionHome+'#sidesend=1.'));
+    assert.equal(await page.getByText(prodFixtureToken,{exact:false}).count(),0);
+    await page.getByTestId('leave').click();
+    await clean();
+    console.log('PASS simulated dedicated production origin: pinned downloads, explicit local join, local production QR; corporate/preview are no-LAN fixed handoffs');
+  }
 } finally { await browser.close(); }

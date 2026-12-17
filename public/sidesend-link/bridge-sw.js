@@ -1,6 +1,8 @@
 /* SideSend's opt-in link bridge. Scope is /tools/sidesend-link/ only.
  * No storage, cloud signaling, plaintext file bytes, proxy or arbitrary route. */
-const allowedSites = new Set(['https://staging.innosage-tools.pages.dev', 'https://tools-staging.innosage.co']);
+// This no-import script mirrors lib/sidesend-sites.mjs. Each response is still
+// bound to the exact origin and /tools/sidesend page of its initiating client.
+const allowedSites = new Set(['https://staging.innosage-tools.pages.dev', 'https://tools-staging.innosage.co', 'https://innosage-tools.pages.dev']);
 const approvedPaths = new Set(['/tools/sidesend', '/tools/sidesend/']);
 const framePrefix = '/tools/sidesend-link/';
 const waiting = new Map();
