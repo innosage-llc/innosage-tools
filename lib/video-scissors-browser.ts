@@ -47,6 +47,7 @@ export const videoScissorsRenderer: VideoScissorsRenderer = {
     });
   },
   async render(file, clips, signal, onProgress, cover, mute = [], metadata) {
+    if (cover && !clips.length) clips = [{ start: 0, end: cover.metadata.duration }];
     const hevc = metadata?.videoCodec === 'hevc';
     const muteOnly = !!metadata && needsMuteOnly(metadata);
     if (muteOnly && (clips.length || cover)) throw new Error('This MOV supports only local audio muting, not cuts or title cards.');

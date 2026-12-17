@@ -20,6 +20,18 @@ export interface VideoClip {
   end: number;
 }
 
+// The ruler always uses original source time; edited preview concatenates clips.
+export function sourceTimeFromRendered(seconds: number, clips: VideoClip[], coverSeconds = 0): number {
+  let remaining = Math.max(0, seconds - coverSeconds);
+  if (!clips.length) return remaining;
+  for (const clip of clips) {
+    const length = clip.end - clip.start;
+    if (remaining < length) return clip.start + remaining;
+    remaining -= length;
+  }
+  return clips[clips.length - 1].end;
+}
+
 export function videoScissorsFilter(clips: VideoClip[], mute: AudioMute = []): string {
   const parts: string[] = [];
   const muted = mute === 'all' || mute.length > 0;
@@ -220,6 +232,9 @@ export interface VideoScissorsSnapshot {
   segments: VideoClip[];
   mute: AudioMute;
   audioPending: boolean;
+  videoPending: boolean;
+  renderedSegments: VideoClip[];
+  renderedCoverSeconds: number;
   busy: boolean;
   progress: number;
   status: string;
@@ -377,6 +392,9 @@ export class VideoScissorsController {
     segments: [],
     mute: [],
     audioPending: false,
+    videoPending: false,
+    renderedSegments: [],
+    renderedCoverSeconds: 0,
     busy: false,
     progress: 0,
     status: '',
@@ -443,6 +461,9 @@ export class VideoScissorsController {
       segments: [],
       mute: [],
       audioPending: false,
+      videoPending: false,
+      renderedSegments: [],
+      renderedCoverSeconds: 0,
       busy: true,
       progress: 0,
       status: 'Checking local video…',
@@ -463,7 +484,9 @@ export class VideoScissorsController {
   setSegments(segments: VideoClip[], sourceGeneration = this.snapshot.sourceGeneration): boolean {
     if (this.disposed || this.snapshot.busy || !this.snapshot.canCut || !this.source || sourceGeneration !== this.snapshot.sourceGeneration) return false;
     // Keep temporary editor values visible; the Cut operation validates the complete plan.
-    this.snapshot = { ...this.snapshot, version: this.snapshot.version + 1, segments: segments.map((clip) => ({ ...clip })), error: null, status: '' };
+    const videoPending = segments.length !== this.latestCompletedPlan.length ||
+      segments.some((clip, index) => clip.start !== this.latestCompletedPlan[index].start || clip.end !== this.latestCompletedPlan[index].end);
+    this.snapshot = { ...this.snapshot, version: this.snapshot.version + 1, segments: segments.map((clip) => ({ ...clip })), videoPending, error: null, status: '' };
     this.publish();
     return true;
   }
@@ -573,15 +596,15 @@ export class VideoScissorsController {
     try {
       if (!this.snapshot.canMute) throw new Error(FRAME_ONLY_MESSAGE);
       const ranges = normalizeMute(mute, this.snapshot.duration);
-      const audioOnly = !clips.length && !presetId && (ranges === 'all' || ranges.length || this.snapshot.audioPending);
+      const audioOnly = !clips.length && !presetId && (ranges === 'all' || ranges.length || this.snapshot.audioPending || this.snapshot.videoPending);
       if (!audioOnly && !this.snapshot.canCut) throw new Error(MUTE_ONLY_MESSAGE);
-      if (!audioOnly) validateVideoClips(clips, this.snapshot.duration);
+      if (!audioOnly) validateVideoClips(clips.length || !presetId || !this.snapshot.videoPending ? clips : [{ start: 0, end: this.snapshot.duration }], this.snapshot.duration);
       if (clips.length && ranges !== 'all' && ranges.some(range =>
         !(this.latestMute !== 'all' && this.latestMute.some(old => old.start === range.start && old.end === range.end)) &&
         !clips.some(clip => clip.start < range.end && clip.end > range.start))) {
         throw new Error('Each mute range must overlap a clip you are keeping. Use original video seconds.');
       }
-      if (presetId && clips.reduce((total, clip) => total + clip.end - clip.start, TITLE_CARD_SECONDS) > VIDEO_SCISSORS_LIMITS.maxOutputSeconds) {
+      if (presetId && (clips.length ? clips.reduce((total, clip) => total + clip.end - clip.start, TITLE_CARD_SECONDS) : this.snapshot.duration + TITLE_CARD_SECONDS) > VIDEO_SCISSORS_LIMITS.maxOutputSeconds) {
         throw new Error('The title card and clips together cannot exceed 300 seconds. Shorten the clip plan.');
       }
       return true;
@@ -615,6 +638,9 @@ export class VideoScissorsController {
       segments: latest.segments.map((clip) => ({ ...clip })),
       mute: latest.mute,
       audioPending: false,
+      videoPending: false,
+      renderedSegments: this.latestCompletedPlan,
+      renderedCoverSeconds: latest.coverPresetId ? TITLE_CARD_SECONDS : 0,
       previewUrl: latest.previewUrl,
       coverPresetId: latest.coverPresetId,
       canUndo: false,
@@ -629,7 +655,7 @@ export class VideoScissorsController {
   }
 
   createDownload(): { blob: Blob; fileName: string } | null {
-    if (!this.outputBlob || !this.snapshot.hasOutput || this.snapshot.audioPending) return null;
+    if (!this.outputBlob || !this.snapshot.hasOutput || this.snapshot.busy || this.snapshot.audioPending || this.snapshot.videoPending) return null;
     const baseName = (this.snapshot.fileName ?? 'video').replace(/\.(?:mp4|mov)$/i, '') || 'video';
     const suffix = this.latestMute === 'all' || this.latestMute.length ? 'muted' : 'cut';
     return { blob: this.outputBlob, fileName: `${baseName}-${suffix}.mp4` };
@@ -741,9 +767,10 @@ export class VideoScissorsController {
       this.operationStatuses.set(id, 'completed');
       const status = mute === 'all' ? 'All audio muted. Preview or download your MP4.'
         : mute.length ? 'Selected ranges muted. Preview or download your MP4.'
-        : !clips.length ? 'Original audio restored.'
+        : !clips.length ? before.segments.length ? 'Full video restored. Preview or download your MP4.' : 'Original audio restored.'
         : presetId ? 'Title card complete. Download your MP4 below.' : 'Cut complete. Your original video is unchanged.';
       this.snapshot = { ...this.snapshot, version: this.snapshot.version + 1, segments: clips, mute, audioPending: false,
+        videoPending: false, renderedSegments: this.latestCompletedPlan, renderedCoverSeconds: presetId ? TITLE_CARD_SECONDS : 0,
         coverPresetId: presetId, previewUrl: url, hasOutput: true, busy: false, progress: 100, status, error: null, canUndo: true };
       this.publish();
     } catch (error) {

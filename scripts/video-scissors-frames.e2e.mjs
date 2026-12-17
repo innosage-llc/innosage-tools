@@ -186,6 +186,7 @@ try {
   assert.equal(await image.count(),1);
   await page.locator('input[type=file]').setInputFiles({name:'second.mp4',mimeType:'video/mp4',buffer:fixture});
   await page.getByRole('status').filter({hasText:'Video ready'}).waitFor();assert.equal(await image.count(),0);
+  if (!(await page.getByRole('button',{name:'Download PNG',exact:true}).isVisible())) await page.getByText('Export PNG frame · optional',{exact:true}).click();
   assert.equal(await page.getByRole('button',{name:'Download PNG',exact:true}).isDisabled(),true);
   for(const [name,width,height] of [['hevc-aac-640x360.mp4',640,360],['hevc-silent-2160x3842.mp4',2160,3842]]) {
     await page.locator('input[type=file]').setInputFiles(resolve('.deploy/video-scissors-hevc',name));

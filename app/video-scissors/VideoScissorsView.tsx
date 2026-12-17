@@ -2,7 +2,7 @@
 
 import { useRef, useState } from 'react';
 import { MAX_MUTE_RANGES, type AudioMute } from '@/lib/video-scissors-audio';
-import { FRAME_ONLY_MESSAGE, MUTE_ONLY_MESSAGE, VIDEO_SCISSORS_LIMITS, type SourceDiagnostics } from '@/lib/video-scissors';
+import { FRAME_ONLY_MESSAGE, MUTE_ONLY_MESSAGE, VIDEO_SCISSORS_LIMITS, sourceTimeFromRendered, type SourceDiagnostics, type VideoClip } from '@/lib/video-scissors';
 import { TimelineRuler, TimelineTrack } from './VideoScissorsTimeline';
 import { ToolsLayout } from '@/components/ToolsLayout';
 import {
@@ -37,6 +37,9 @@ export interface VideoScissorsViewProps {
   segments: Array<{ start: number; end: number }>;
   mute: AudioMute;
   audioPending: boolean;
+  videoPending: boolean;
+  renderedSegments: VideoClip[];
+  renderedCoverSeconds: number;
   onMuteChange: (mute: AudioMute) => void;
   busy: boolean;
   progress: number;
@@ -67,6 +70,9 @@ export default function VideoScissorsView({
   segments,
   mute,
   audioPending,
+  videoPending,
+  renderedSegments,
+  renderedCoverSeconds,
   onMuteChange,
   busy,
   progress,
@@ -113,9 +119,10 @@ export default function VideoScissorsView({
 
   const ranges = mute === 'all' ? [] : mute;
   const muting = mute === 'all' || ranges.length > 0;
-  const audioOnly = !segments.length && (muting || audioPending);
-  const actionLabel = muting ? (audioOnly ? 'Apply mute' : 'Cut & mute')
-    : audioOnly ? 'Restore audio' : 'Cut Video';
+  const changesPending = audioPending || videoPending;
+  const actionLabel = !segments.length
+    ? (videoPending ? (muting ? 'Restore full video with mute' : 'Restore full video') : muting ? 'Apply mute' : 'Restore audio')
+    : muting ? 'Cut & mute' : 'Cut Video';
   const plannedOutputDuration = !segments.length ? duration : segments.reduce((sum, seg) => {
     const length = seg.end > seg.start ? seg.end - seg.start : 0;
     return sum + length;
@@ -150,7 +157,8 @@ export default function VideoScissorsView({
   };
   const chooseVideoTrack = () => { if (canCut) setSelectedTrack('video'); };
   const audioPanel = selectedTrack === 'audio' || !canCut;
-  const canApply = !busy && (audioOnly ? canMute && (audioPending || !hasOutput) : canCut && segments.length > 0);
+  const canApply = !busy && changesPending && (segments.length ? canCut : canMute);
+  const canDownload = hasOutput && !busy && !changesPending;
   const starterRange = () => {
     const start = Math.max(0, Math.min(duration - 1, playhead));
     return { start: Number(start.toFixed(3)), end: Math.min(duration, Number((start + 1).toFixed(3))) };
@@ -248,7 +256,7 @@ export default function VideoScissorsView({
                 <button type="button" aria-pressed={!isEditedPreview} onClick={() => seekOriginal(playhead)}
                   className="min-h-9 rounded-md px-2.5 aria-pressed:bg-white aria-pressed:font-semibold aria-pressed:shadow-sm">Original</button>
                 <button type="button" aria-pressed={isEditedPreview} onClick={() => { pendingPosition.current = null; showOriginalFor(null); }}
-                  className="min-h-9 rounded-md px-2.5 aria-pressed:bg-white aria-pressed:font-semibold aria-pressed:shadow-sm">Edited</button>
+                  className="min-h-9 rounded-md px-2.5 aria-pressed:bg-white aria-pressed:font-semibold aria-pressed:shadow-sm">{changesPending ? 'Last render' : 'Edited'}</button>
               </div> : <span className="rounded-full bg-zinc-100 px-2.5 py-1 text-xs font-medium text-zinc-700">Original</span>}
             </div>
             <div className="overflow-hidden rounded-xl bg-zinc-950">
@@ -257,12 +265,17 @@ export default function VideoScissorsView({
                 aria-label={isEditedPreview ? 'Edited video preview' : 'Original video preview'}
                 onPlay={() => setPlayingUrl(activePreviewSrc)} onPause={() => setPlayingUrl(null)} onEnded={() => setPlayingUrl(null)}
                 onLoadedMetadata={event => {
-                  if (!isEditedPreview && pendingPosition.current !== null) {
+                  if (isEditedPreview) {
+                    rememberPosition(Math.min(duration, sourceTimeFromRendered(event.currentTarget.currentTime, renderedSegments, renderedCoverSeconds)));
+                  } else if (pendingPosition.current !== null) {
                     event.currentTarget.currentTime = pendingPosition.current;
                     pendingPosition.current = null;
                   }
                 }}
-                onTimeUpdate={event => { if (!isEditedPreview) rememberPosition(event.currentTarget.currentTime); }}>
+                onTimeUpdate={event => {
+                  const now = event.currentTarget.currentTime;
+                  rememberPosition(isEditedPreview ? Math.min(duration, sourceTimeFromRendered(now, renderedSegments, renderedCoverSeconds)) : now);
+                }}>
                 Your browser does not support video preview.
               </video>
             </div>
@@ -301,7 +314,7 @@ export default function VideoScissorsView({
                   {mute === 'all' ? 'Unmute track' : 'Mute track'}
                 </button>}
               </div>
-              <p className="mt-1.5 text-xs text-zinc-600">{muting ? 'Orange = scheduled silence.' : 'Select a track or a region to edit it.'} {isEditedPreview && 'Scrubbing here switches to the original.'}</p>
+              <p className="mt-1.5 text-xs text-zinc-600">{muting ? 'Orange = scheduled silence.' : 'Select a track or a region to edit it.'} {isEditedPreview && 'Playhead shows source time. Scrubbing here switches to the original.'}</p>
             </div>
           </section>}
           <div className="min-w-0 space-y-3">
@@ -501,14 +514,14 @@ export default function VideoScissorsView({
               </section>}
               {canMute && !canCut && <p className="mt-3 text-xs text-zinc-700">{MUTE_ONLY_MESSAGE}</p>}
               {canMute && <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-zinc-200 pt-3">
-                {audioPending && !busy && <p className="w-full text-xs font-medium text-orange-900" role="note">Changes not applied. Apply mute to preview them.</p>}
-                {hasOutput && !audioPending && !busy && <p className="flex w-full items-center gap-1.5 text-xs font-semibold text-emerald-800"><CheckCircle2 size={14} aria-hidden="true" /> Ready to download</p>}
-                {(audioOnly || segments.length > 0) && <button type="button" onClick={onCut} disabled={!canApply} aria-label={actionLabel === 'Cut Video' ? 'Cut video segments' : actionLabel}
+                {changesPending && !busy && <p className="w-full text-xs font-medium text-orange-900" role="note">Changes not applied. Render the current edit before downloading.</p>}
+                {canDownload && <p className="flex w-full items-center gap-1.5 text-xs font-semibold text-emerald-800"><CheckCircle2 size={14} aria-hidden="true" /> Ready to download</p>}
+                {(changesPending || segments.length > 0 || muting) && <button type="button" onClick={onCut} disabled={!canApply} aria-label={actionLabel === 'Cut Video' ? 'Cut video segments' : actionLabel}
                   className="min-h-11 rounded-lg bg-orange-700 px-3 text-sm font-semibold text-white enabled:hover:bg-orange-800 disabled:opacity-45">
                   {busy ? 'Processing…' : actionLabel}
                 </button>}
-                <button type="button" onClick={onDownload} disabled={!hasOutput || busy || audioPending} aria-label="Download MP4"
-                  className={`inline-flex min-h-11 items-center gap-1.5 rounded-lg px-3 text-sm font-semibold ${hasOutput && !audioPending && !busy ? 'bg-emerald-700 text-white hover:bg-emerald-800' : 'border border-zinc-200 text-zinc-600 disabled:opacity-50'}`}>
+                <button type="button" onClick={onDownload} disabled={!canDownload} aria-label="Download MP4"
+                  className={`inline-flex min-h-11 items-center gap-1.5 rounded-lg px-3 text-sm font-semibold ${canDownload ? 'bg-emerald-700 text-white hover:bg-emerald-800' : 'border border-zinc-200 text-zinc-600 disabled:opacity-50'}`}>
                   <Download size={15} aria-hidden="true" /> Download MP4
                 </button>
                 {canUndo && <button type="button" onClick={onUndo} disabled={busy} aria-label="Undo cut and restore previous plan" className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-zinc-300 px-3 text-sm font-semibold text-zinc-800"><Undo2 size={15} aria-hidden="true" />Undo</button>}

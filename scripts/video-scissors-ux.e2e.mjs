@@ -118,8 +118,8 @@ try{
     await page.screenshot({path:join(output,`range-${width}.png`)});
     if(width===390) await page.getByRole('region',{name:'Edit tracks and export'}).screenshot({path:join(output,'mobile-audio.png')});
   }
-  const save=async(name,status)=>{
-    await page.getByRole('button',{name:'Apply mute',exact:true}).click();
+  const save=async(name,status,action='Apply mute')=>{
+    await page.getByRole('button',{name:action,exact:true}).click();
     await page.getByText(status,{exact:true}).waitFor();
     await page.getByLabel('Edited video preview',{exact:true}).waitFor();
     const [item]=await Promise.all([page.waitForEvent('download'),download.click()]);
@@ -153,8 +153,42 @@ try{
   assert.equal(await download.isDisabled(),true);
   assert.equal(await page.getByRole('radio',{name:'Keep audio',exact:true}).isChecked(),true);
   assert.equal(await page.getByRole('button',{name:'Restore audio',exact:true}).isEnabled(),true);
+  await page.getByRole('button',{name:'Restore audio',exact:true}).click();
+  await page.getByText('Original audio restored.',{exact:true}).waitFor();
+  await seek(2);
+  await page.getByRole('button',{name:'Edit video track',exact:true}).click();
+  await page.getByRole('button',{name:'Add clip segment',exact:true}).click();
+  await page.getByLabel('Clip 1 end time in seconds',{exact:true}).fill('4');
+  await page.getByRole('button',{name:'Edit audio track',exact:true}).click();
+  await seek(2.5);
+  await page.getByRole('radio',{name:'Mute ranges',exact:true}).check();
+  await page.getByLabel('Mute 1 end seconds').fill('3');
+  const combined=await save('combined.mp4','Selected ranges muted. Preview or download your MP4.','Cut & mute');
+  const durationOf=path=>Number(run('ffprobe',['-v','error','-show_entries','format=duration','-of','csv=p=0',path]).toString());
+  assert(Math.abs(durationOf(combined)-2)<.07);
+  assert(pcm(combined,.1,.3)>.02 && pcm(combined,.6,.9)===0 && pcm(combined,1.2,1.7)>.02);
+  const editedPlayer=page.getByLabel('Edited video preview',{exact:true});
+  await editedPlayer.evaluate(v=>{v.currentTime=.37});
+  await page.waitForFunction(()=>Math.abs(Number(document.querySelector('#scissors-timeline').value)-2.37)<.02);
+  await page.getByRole('button',{name:'Edit video track',exact:true}).click();
+  await page.getByLabel('Clip 1 end time in seconds',{exact:true}).fill('4.5');
+  assert.equal(await download.isDisabled(),true);
+  assert.equal(await page.getByText('Ready to download',{exact:true}).count(),0);
+  assert.equal(await page.getByRole('button',{name:'Last render',exact:true}).isVisible(),true);
+  const newer=await save('newer.mp4','Selected ranges muted. Preview or download your MP4.','Cut & mute');
+  assert(Math.abs(durationOf(newer)-2.5)<.07);
+  await page.getByRole('button',{name:'Keep full video',exact:true}).click();
+  assert.equal(await download.isDisabled(),true);
+  const restored=await save('restored.mp4','Selected ranges muted. Preview or download your MP4.','Restore full video with mute');
+  assert(Math.abs(durationOf(restored)-6)<.07);
+  assert.equal(hash(restored),hash(source));
+  assert(pcm(restored,2,2.3)>.02 && pcm(restored,2.6,2.9)===0 && pcm(restored,3.2,4)>.02);
+  await page.getByRole('button',{name:'Edit video track',exact:true}).click();
+  await page.getByRole('button',{name:'Add clip segment',exact:true}).click();
+  await page.getByRole('button',{name:'Keep full video',exact:true}).click();
+  assert.equal(await download.isEnabled(),true);
   assert.deepEqual(bad,[]);
-  console.log({keyboardPicker:true,keyboardTimeline:true,videoAndAudioLaneSplit:true,playPause:true,markStartEnd:true,originalEdited:true,compactPx:390,desktopPx:1366,levels,mutedWhole:0,videoPacketHashes:'unchanged',outboundRequests:0});
+  console.log({keyboardPicker:true,keyboardTimeline:true,videoAndAudioLaneSplit:true,playPause:true,markStartEnd:true,originalEdited:true,outputCursorSourceOffset:true,staleTrimDownloadBlocked:true,fullSourceRestorePreservesMute:true,combinedMuteFollowsSource:true,compactPx:390,desktopPx:1366,levels,mutedWhole:0,videoPacketHashes:'unchanged',outboundRequests:0});
 }finally{
   await browser?.close();
   local?.server.close();

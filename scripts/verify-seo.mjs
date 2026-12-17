@@ -121,7 +121,7 @@ assert.match(
   videoScissors,
   /<link rel="canonical" href="https:\/\/innosage.co\/tools\/video-scissors"/,
 );
-assert.match(videoScissors, /Export PNG Frame/);
+assert.match(videoScissors, /PNG is available when your browser can play the source/);
 assert.match(
   videoScissors,
   /href="https:\/\/video-scissors-mcp-d\.innosage-draft\.workers\.dev\/tools\/video-scissors"/,

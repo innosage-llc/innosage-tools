@@ -124,7 +124,7 @@ export class VideoScissorsRemoteAdapter {
     }
     const audioMode = s.audioPending ? 'pending' : s.mute === 'all' ? 'all' : s.mute.length ? 'ranges' : 'original';
     return { ...(s.canCut ? { audioMode } : {}), duration: s.duration, generation: s.sourceGeneration, version: s.version,
-      hasOutput: s.hasOutput, canUndo: s.canCut && s.canUndo, latestOperationId: this.latest, errorCode: s.error ? 'LOCAL_FAILURE' : 'NONE' };
+      hasOutput: s.hasOutput && !s.audioPending && !s.videoPending && !s.busy, canUndo: s.canCut && s.canUndo, latestOperationId: this.latest, errorCode: s.error ? 'LOCAL_FAILURE' : 'NONE' };
   }
   execute(input: unknown): Promise<RemoteResult> {
     return this.admit(parseRemoteCommand(input), false);
@@ -148,7 +148,7 @@ export class VideoScissorsRemoteAdapter {
     const before = this.controller.getSnapshot();
     const result = (status: OperationStatus): RemoteResult => ({ status, metadata: this.metadata() });
     if (this.stopped || this.active || before.busy || c.generation !== before.sourceGeneration || c.version !== before.version) return Promise.resolve(result('stale'));
-    if (!local && before.audioPending && c.kind !== 'extractframe') return Promise.resolve(result('failed'));
+    if (!local && (before.audioPending || before.videoPending) && c.kind !== 'extractframe') return Promise.resolve(result('failed'));
     if (c.kind === 'undo') {
       if (!local && before.canMute && !before.canCut) return Promise.resolve(result('failed'));
       if (c.targetOperationId !== this.latest || !this.controller.undo({ operationId: c.operationId, sourceGeneration: c.generation, version: c.version })) return Promise.resolve(result('stale'));

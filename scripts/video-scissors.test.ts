@@ -714,3 +714,30 @@ test('pending masks cannot export old audio; re-cuts, undo and replacement use t
   assert.equal(c.createDownload(), null);
   c.dispose();
 });
+
+
+test('blocks stale cut downloads, then renders full source with the existing mute', async () => {
+  const {controller, rendered} = harness();
+  await select(controller);
+  controller.setSegments([{start:2,end:4}]);
+  controller.setMute([{start:2.5,end:3}]);
+  await controller.cut(command(controller,'cut-two'));
+  const lastRendered = controller.getSnapshot().previewUrl;
+  assert.ok(controller.createDownload());
+  assert.deepEqual(controller.getSnapshot().renderedSegments,[{start:2,end:4}]);
+  controller.setSegments([{start:2,end:5}]);
+  assert.equal(controller.getSnapshot().videoPending,true);
+  assert.equal(controller.getSnapshot().previewUrl,lastRendered);
+  assert.equal(controller.createDownload(),null);
+  controller.setSegments([]);
+  assert.equal(controller.createDownload(),null);
+  await controller.cut(command(controller,'restore-full'));
+  assert.deepEqual(rendered.at(-1),[]);
+  assert.equal(controller.getSnapshot().videoPending,false);
+  assert.deepEqual(controller.getSnapshot().mute,[{start:2.5,end:3}]);
+  assert.ok(controller.createDownload());
+  assert.equal(controller.undo(command(controller,'undo-restored')),true);
+  assert.deepEqual(controller.getSnapshot().renderedSegments,[{start:2,end:4}]);
+  assert.ok(controller.createDownload());
+  controller.dispose();
+});
