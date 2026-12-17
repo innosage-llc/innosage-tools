@@ -1,4 +1,49 @@
-# SideSend — Chrome staging pilot
+# SideSend — LAN script staging pilot
+
+The default v0.2.0 host is a foreground script, independent of the legacy Worker.
+Open the canonical staging SideSend page on desktop, download the appropriately
+labeled Mac or Windows archive, and review/extract it. The script requires an
+existing Node.js 22+ installation (manual official installer only; no bootstrapping).
+Choose one trusted RFC1918 IPv4 interface when prompted. In the extracted directory
+run `sh start-mac.command` on macOS, or run `start-windows.cmd` in Windows. It starts
+one 30 min room and does not change system security settings.
+
+Guests open the same hosted page (no install, QR, IP address, or room code entry)
+and click 查找本地房间. That makes one permission-gated GET to the known
+`sidesend.local:48862` hostname; the host advertises a single A record via mDNS,
+not a browser DNS-SD enumeration or subnet scan. Confirm all four fingerprint
+groups shown in the host terminal against the guest web page. A mismatch is a
+stop, not a retry with a weaker path. After the guest applies, the terminal shows
+their random 6-character alias. Verify it in person and type `allow ABCDEF`.
+The other guest follows the same flow; the host may open the hosted page as a
+guest but does not itself transfer files from the terminal. When direct links
+are verified, each receiver explicitly accepts before saving the file. Type
+`quit` to close. No file relay, cloud fallback, TCP/TURN, system service or
+firewall changes. A per-room fingerprint anchors P-256/HKDF/directional AES-GCM
+control messages on the local HTTP connection; bare mDNS and a valid CORS
+Origin are not identity proofs. Use only trusted LANs. Scope is staged,
+one-room IPv4 trial, no guest Wi-Fi isolation; Windows and mobile must be
+verified separately.
+
+- `node --test scripts/sidesend-lan.test.mjs scripts/sidesend-mdns.test.mjs`: HTTP
+  allowlists and WebCrypto transcript; mDNS exact target, packet bounds,
+  conflict and rate limits.
+- `node scripts/sidesend-lan-ui.mjs` on a built export, or pass the exact stable
+  staging URL to exercise hosted OS selection and versioned downloads. This
+  fixture intentionally aborts the one local discovery request to verify
+  unavailable-host UX, with no leaked room/peer information.
+- Establish real stock browser host reachability and click-time Local Network
+  Access on the same trusted LAN, then require a genuine approved guest–guest
+  file transfer and matching digest before calling it ready. Safari may block
+  hosted HTTPS-to-local HTTP despite resolving the hostname. Neither a direct
+  DNS/curl probe nor synthetic Chrome networking proves the phone browser path.
+- Browser diagnostics distinguish no local service/permission (D1), encrypted
+  session lost (D2), and local ICE unavailable or rejected (D3/D4). The old
+  extension below has different early-stage meanings for D2/D5.
+- Do not renew the legacy Cloudflare Worker or add public DNS, certificate
+  bypasses, remote pair routing, or cloud data relays for this pilot.
+
+## Legacy Chrome extension diagnostic (optional)
 
 1. On a Mac or PC, open the verified staging deployment at /tools/sidesend.
    Download v0.1.1, unzip it, then go to chrome://extensions, enable Developer mode,

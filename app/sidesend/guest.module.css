@@ -162,3 +162,22 @@
   .row .actions { width: 100%; }
   .row .actions button { flex: 1; }
 }
+
+.install > p { margin-block: 9px; }
+.install details .button { margin-top: 10px; }
+.install details p { margin-bottom: 10px; }
+.fingerprint {
+  display: inline-block;
+  margin-top: 12px;
+  font: 650 clamp(16px, 4vw, 23px)/1.45 ui-monospace, SFMono-Regular, monospace;
+  font-variant-numeric: tabular-nums;
+  color: var(--green);
+  user-select: all;
+}
+
+
+.textLink {
+  color: var(--green);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

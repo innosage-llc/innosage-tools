@@ -200,9 +200,15 @@ async function install(guest, origin) {
 }
 
 
+async function legacyDiscover(guest) {
+  const fallback = control(guest, 'extension-fallback');
+  if (await fallback.getAttribute('open') === null) await fallback.locator('summary').click();
+  await control(guest, 'discover-extension').click();
+}
+
 async function admission(host, guest, allow) {
   step = "nearby discovery";
-  await control(guest, "discover").click();
+  await legacyDiscover(guest);
   await phase(guest, "found");
   const name = await control(guest, "self").innerText();
   proof(/^设备 [0-9A-F]{6}$/.test(name), "missing-guest-alias");
@@ -262,6 +268,7 @@ async function run() {
   }
   const a = await guest(1280, 900);
   const b = await guest(390, 844);
+  for (const p of [a,b]) await control(p, "extension-fallback").locator("summary").click();
   await shot(a, "desktop-start");
   await shot(b, "mobile-start");
   step = "download, unpack and open MV3 host";
@@ -271,7 +278,7 @@ async function run() {
   await control(host, "close").waitFor();
   if (scenario) {
     step = "diagnose " + scenario;
-    await control(a, "discover").click();
+    await legacyDiscover(a);
     if (scenario === "no-match") {
       await a.locator('[data-stage="waiting"]').waitFor();
       assert.match(await control(a, "discovery-family").innerText(), /IPv6/);

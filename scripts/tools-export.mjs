@@ -5,7 +5,11 @@ import { fileURLToPath } from 'node:url';
 
 const sideSendVersion = JSON.parse(readFileSync(new URL('../extensions/sidesend-host/manifest.json', import.meta.url), 'utf8')).version;
 if (!/^\d+\.\d+\.\d+$/.test(sideSendVersion)) throw new Error('Invalid SideSend host version');
-export const sideSendBundle = 'sidesend-host-' + sideSendVersion + '.zip';
+export const sideSendBundles = new Set([
+  'sidesend-host-' + sideSendVersion + '.zip',
+  'sidesend-lan-mac-0.2.0.zip',
+  'sidesend-lan-windows-0.2.0.zip',
+]);
 
 export const toolDocuments = [
   'index', 'audio-splitter', 'image-joiner', 'lan-share', 'markdown-to-pdf', 'meeting-fixer', 'qrcode',
@@ -27,7 +31,7 @@ export function documentPolicy(html, connectToGitHub = false, sideSend = false) 
     "img-src 'self' blob: data:",
     "media-src 'self' blob: data:",
     "font-src 'self'",
-    `connect-src 'self' blob:${connectToGitHub ? ' https://api.github.com' : ''}${sideSend ? ' wss://innosage-sidesend-staging.innosage-draft.workers.dev' : ''}`,
+    `connect-src 'self' blob:${connectToGitHub ? ' https://api.github.com' : ''}${sideSend ? ' wss://innosage-sidesend-staging.innosage-draft.workers.dev http://sidesend.local:48862' : ''}`,
     "worker-src 'self' blob:",
     "base-uri 'none'",
     "form-action 'none'",
@@ -58,11 +62,11 @@ export function applyExportPolicy(directory) {
 export function makeAssetManifest(directory, release) {
   const files = {};
   for (const entry of readdirSync(directory, { recursive: true }).sort()) {
-    if (/^sidesend-host-\d+\.\d+\.\d+\.zip$/.test(entry) && entry !== sideSendBundle) {
+    if (/^sidesend-(?:host|lan-mac|lan-windows)-\d+\.\d+\.\d+\.zip$/.test(entry) && !sideSendBundles.has(entry)) {
       throw new Error('Unexpected stale SideSend package in export: ' + entry);
     }
     const isDocument = toolDocuments.some(document => entry === `${document}.html`);
-    const isAsset = entry === sideSendBundle || /^(?:_next\/static|video-scissors\/ffmpeg)\/.+\.(?:js|css|woff2?|wasm(?:\.gz)?)$/.test(entry);
+    const isAsset = sideSendBundles.has(entry) || /^(?:_next\/static|video-scissors\/ffmpeg)\/.+\.(?:js|css|woff2?|wasm(?:\.gz)?)$/.test(entry);
     if (!isDocument && !isAsset) continue;
     const path = isDocument ? (entry === 'index.html' ? '/tools/' : `/tools/${entry.slice(0, -5)}`) : `/tools/${entry}`;
     files[path] = sha256(readFileSync(join(directory, entry)));

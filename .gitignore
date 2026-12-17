@@ -58,3 +58,4 @@ next-env.d.ts
 
 # Versioned staging extension prepared by the build
 /public/sidesend-host-*.zip
+/public/sidesend-lan-*.zip

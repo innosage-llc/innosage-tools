@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   ArrowDownLeft, ArrowRight, ArrowUpRight, Download, FileUp, Laptop,
   LockKeyhole, Radio, Smartphone, Wifi,
@@ -8,6 +8,7 @@ import {
 import { PeerChat, fileLimit, type ChatView, type Transfer } from "../lan-share/chat";
 import { useScreenAwake } from "../lan-share/screen-awake";
 import { connectGuest, type GuestState } from "./guest-session";
+import { findLanHost } from "./guest-lan-session";
 import s from "./guest.module.css";
 
 type Peer = GuestState["peers"][number];
@@ -222,21 +223,60 @@ function Device({ panel }: { panel: Panel }) {
 }
 
 
-function Install() {
+const subscribePlatform = () => () => {};
+type Platform = "mac" | "windows" | "mobile" | "other";
+function clientPlatform(): Platform {
+  const ua = navigator.userAgent;
+  if (/iPhone|iPad|Android|Mobile/i.test(ua) || (/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1)) return "mobile";
+  if (/Macintosh|Mac OS X/i.test(ua)) return "mac";
+  if (/Windows/i.test(ua)) return "windows";
+  return "other";
+}
+const serverPlatform = (): Platform => "other";
+
+function Install({ discoverExtension }: { discoverExtension: () => void }) {
+  const platform = useSyncExternalStore(subscribePlatform, clientPlatform, serverPlatform);
+  const downloads = [
+    { os: "mac", name: "macOS", href: "/tools/sidesend-lan-mac-0.2.0.zip" },
+    { os: "windows", name: "Windows", href: "/tools/sidesend-lan-windows-0.2.0.zip" },
+  ];
+  if (platform === "windows") downloads.reverse();
   return (
     <section className={s.install}>
-      <div className={s.line}>
-        <h2><Laptop size={22} aria-hidden />用电脑开房间</h2>
-        <a data-testid="host-download" className={s.button} download href="/tools/sidesend-host-0.1.1.zip">
-          <Download size={16} aria-hidden />下载 Chrome 扩展 · v0.1.1
-        </a>
-      </div>
-      <ol>
-        <li>在电脑上解压下载的 ZIP。在 Chrome 地址栏输入 <code>chrome://extensions</code>，打开「开发者模式」。</li>
-        <li>点「加载已解压的扩展程序」，选择解压后的文件夹。点工具栏里的 SideSend 扩展，再点「创建房间」。</li>
-        <li>保持房主标签页打开。与每位访客核对设备名，匹配后再点「允许」。房主电脑要收发文件，也需另开此页加入。</li>
-      </ol>
-      <p>每个网络同时限 1 个房间，最多 8 位访客，房间最长开放 30 分钟。</p>
+      <h2><Laptop size={22} aria-hidden />{platform === "mobile" ? "开房需要一台电脑" : "在电脑上开房间"}</h2>
+      {platform === "mobile" ? <p>手机无需安装，只负责加入。请在同一 Wi-Fi 下，用 Mac 或 Windows 电脑打开本页下载房主脚本。</p> : <>
+        <p>房主脚本 · v0.2.0 · 手动开房（无需浏览器扩展）</p>
+        <div className={s.actions}>
+          {downloads.map(item =>
+            <a key={item.os} data-testid={"lan-host-" + item.os} className={s.button} download href={item.href}>
+              <Download size={16} aria-hidden />{item.name}{platform === item.os ? " · 推荐" : ""}
+            </a>)}
+        </div>
+        <ol>
+          <li>需要 Node.js 22 或以上版本。未安装时，先从 <a className={s.textLink} href="https://nodejs.org/download" target="_blank" rel="noreferrer">Node.js 官网</a>手动安装。</li>
+          <li>解压 ZIP。{platform !== "windows" && <>Mac：在解压后的目录打开终端，运行 <code>sh start-mac.command</code>。 </>}
+            {platform !== "mac" && <>Windows：双击 <code>start-windows.cmd</code>。 </>}
+            按终端提示输入可信 Wi-Fi 或网线的编号，再保持终端打开。</li>
+          <li>让其他设备连上同一 Wi-Fi，在本页点「查找本地房间」。把终端里的房主指纹与访客网页显示的指纹逐字核对。</li>
+          <li>访客确认指纹后，核对六位设备代号。在终端输入 <code>allow ABCDEF</code>（替换成访客代号）。输入 <code>quit</code> 关房。房主电脑需要另开本页才能收发文件。</li>
+        </ol>
+        <p>最多 8 位访客，房间最长开放 30 分钟。</p>
+      </>}
+      <details className={s.help} data-testid="extension-fallback">
+        <summary>旧版诊断：Chrome 扩展与测试匹配服务</summary>
+        <p>只供旧版连通性诊断，原测试时段结束后可能不可用，不是本地房间的替代入口。此方式用网络出口 IP 临时匹配（IPv6 用 /64 网段），文件仍仅在设备间直传，不会自动启用。</p>
+        {platform !== "mobile" && <>
+          <a data-testid="host-download" className={s.button} download href="/tools/sidesend-host-0.1.1.zip">
+            <Download size={16} aria-hidden />下载 Chrome 扩展 · v0.1.1
+          </a>
+          <ol>
+            <li>解压 ZIP。在 Chrome 地址栏输入 <code>chrome://extensions</code>，打开「开发者模式」。</li>
+            <li>点「加载已解压的扩展程序」，选择解压后的文件夹。在 SideSend 扩展中点「创建房间」。</li>
+            <li>保持房主标签页打开。核对访客名后点「允许」。</li>
+          </ol>
+        </>}
+        <button data-testid="discover-extension" onClick={discoverExtension}>查找扩展房间</button>
+      </details>
     </section>
   );
 }
@@ -245,7 +285,7 @@ function Help() {
   return (
     <details className={s.help}>
       <summary>找不到房间或设备？</summary>
-      <p>确认房主页面仍开着，所有设备连的是同一个可信网络。访客 Wi-Fi、VPN、代理或不同的网络出口可能让设备无法相互发现。浏览器如提示本地网络访问，确认是本站再允许。</p>
+      <p>确认房主脚本仍在运行，所有设备连的是同一个可信网络。访客 Wi-Fi、VPN 或网络隔离可能阻止发现。请先用桌面或安卓 Chrome 试用；如浏览器提示本地网络访问，确认是本站再允许。指纹不一致时，停止查找，不要确认。</p>
       <p>已加入但看不到对方？请确认对方也在网页里加入并得到允许。无法直连时不会改用服务器转发。请保存已接收的文件，退出后重新查找；房间过期需要房主重新创建。</p>
     </details>
   );
@@ -255,6 +295,10 @@ const closed: GuestState = { phase: "closed", self: "", peers: [], room: "", not
 
 export default function Guest() {
   const [state, setState] = useState<GuestState | null>(null);
+  const [mode, setMode] = useState<"lan" | "extension">("lan");
+  const [fingerprint, setFingerprint] = useState("");
+  const probe = useRef<AbortController | null>(null);
+  const verified = useRef<Awaited<ReturnType<typeof findLanHost>> | null>(null);
   const [panels, setPanels] = useState<Panel[]>([]);
   const session = useRef<ReturnType<typeof connectGuest> | null>(null);
   const queues = useRef(new Map<string, PeerQueue>());
@@ -270,6 +314,9 @@ export default function Guest() {
 
   const shutdown = useCallback(() => {
     generation.current++;
+    probe.current?.abort();
+    probe.current = null;
+    verified.current = null;
     for (const queue of queues.current.values()) queue.release();
     queues.current.clear();
     session.current?.close();
@@ -281,6 +328,7 @@ export default function Guest() {
       shutdown();
       setPanels([]);
       setState(null);
+      setFingerprint("");
     };
     // A miss outside a drop target must not navigate away or send to anyone.
     const preventOpen = (e: DragEvent) => {
@@ -312,40 +360,77 @@ export default function Guest() {
     shutdown();
     setPanels([]);
     setState(null);
+    setFingerprint("");
     return true;
   }
 
-  function discover() {
-    if (!leave()) return;
-    const epoch = generation.current;
+  function publisher(epoch: number) {
     const current = queues.current;
     const refresh = () => {
       if (generation.current === epoch) setPanels(Array.from(current.values(), queue => queue.snapshot()));
     };
+    return (next: GuestState) => {
+      if (generation.current !== epoch) return;
+      if (next.phase === "closed") {
+        for (const queue of current.values()) queue.release();
+        current.clear();
+      }
+      const peers = next.phase === "joined" ? next.peers : [];
+      for (const [id, queue] of current) {
+        if (!peers.some(peer => peer.id === id && peer.channel === queue.peer.channel)) queue.disconnect();
+      }
+      for (const peer of peers) {
+        if (peer.channel.readyState !== "open") continue;
+        const previous = current.get(peer.id);
+        if (previous?.peer.channel === peer.channel) continue;
+        previous?.release();
+        current.set(peer.id, new PeerQueue(peer, refresh));
+      }
+      refresh();
+      setState(next);
+    };
+  }
+
+  function discoverExtension() {
+    if (!leave()) return;
+    setMode("extension");
     try {
-      session.current = connectGuest(next => {
-        if (generation.current !== epoch) return;
-        if (next.phase === "closed") {
-          for (const queue of current.values()) queue.release();
-          current.clear();
-        }
-        const peers = next.phase === "joined" ? next.peers : [];
-        for (const [id, queue] of current) {
-          if (!peers.some(peer => peer.id === id && peer.channel === queue.peer.channel)) queue.disconnect();
-        }
-        for (const peer of peers) {
-          if (peer.channel.readyState !== "open") continue;
-          const previous = current.get(peer.id);
-          if (previous?.peer.channel === peer.channel) continue;
-          previous?.release();
-          current.set(peer.id, new PeerQueue(peer, refresh));
-        }
-        refresh();
-        setState(next);
-      });
+      session.current = connectGuest(publisher(generation.current));
     } catch {
       shutdown();
       setState({ ...closed, notice: "无法开始查找。请在支持 WebRTC 的浏览器中打开本页。" });
+    }
+  }
+
+  async function discoverLan() {
+    if (!leave()) return;
+    setMode("lan");
+    setState({ ...closed, phase: "finding" });
+    const request = new AbortController();
+    probe.current = request;
+    const epoch = generation.current;
+    try {
+      const result = await findLanHost(request.signal);
+      if (epoch !== generation.current) return;
+      verified.current = result;
+      setFingerprint(result.fingerprint);
+      setState({ ...closed, phase: "found" });
+    } catch (error) {
+      if (epoch !== generation.current) return;
+      setState({ ...closed, notice: error instanceof Error ? error.message : "无法访问本地房主（D1）。" });
+    }
+  }
+
+  function join() {
+    if (mode === "extension") return session.current?.join();
+    const match = verified.current;
+    if (!match || session.current) return;
+    verified.current = null;
+    try {
+      session.current = match.connect(publisher(generation.current));
+    } catch {
+      shutdown();
+      setState({ ...closed, notice: "已超过指纹确认时限，请重新查找。" });
     }
   }
 
@@ -390,27 +475,31 @@ export default function Guest() {
               : phase === "closed" ? "连接已结束" : "和身边的人互传文件"}
           </h2>
           {available ? <>
-            <p>电脑用 Chrome 扩展开房，同网设备用浏览器加入。请用桌面或安卓 Chrome 测试。每个文件最多 64 MiB。</p>
+            <p>一台电脑运行房主脚本，同一 Wi-Fi 上的其他设备用浏览器加入。每个文件最多 64 MiB。</p>
             <div className={s.privacy}>
               <LockKeyhole size={16} aria-hidden />
-              <p>点击查找后，测试服务会按网络出口 IP（IPv6 用 /64 网段）临时匹配房间、交换连接信息。参与直连的设备可能看到你的局域网地址和随机设备名。文件名和内容仅通过 WebRTC 直达所选设备，不上传服务器。请只在可信网络试用。</p>
+              <p>查找只联系本地房主。核对终端指纹后，加入申请和连接信息才会加密发给房主。文件只在设备之间直传，不经过房主脚本或云端。请在可信网络试用。</p>
             </div>
           </> : <>
             {state?.room && <strong data-testid="room" className={s.room}>{state.room}</strong>}
             {phase === "finding" && <p data-testid="discovery-stage" data-stage={state?.discovery}>
-              {state?.discovery === "checking" ? "已收到邀请，正在验证局域网直连…"
+              {mode === "lan" ? "正在联系本地房主，请留意浏览器的本地网络权限提示…": state?.discovery === "checking" ? "已收到邀请，正在验证局域网直连…"
                 : state?.discovery === "waiting" ? "匹配服务已连接，正在等待同网络出口的房主…"
                 : "正在连接匹配服务…"}
             </p>}
-            {phase === "found" && <p>先和房主核对房间名，再申请加入。</p>}
-            {phase === "pending" && <p>请房主核对下面的本机名称，再点「允许」。</p>}
+            {phase === "found" && (mode === "lan" ? <>
+              <p>请房主读出终端上的指纹。逐字核对，完全相同才继续。</p>
+              <strong className={s.fingerprint} data-testid="lan-fingerprint">{fingerprint}</strong>
+              <p className={s.muted}>指纹不一致或找不到终端时，请取消。</p>
+            </> : <p>先和房主核对房间名，再申请加入。</p>)}
+            {phase === "pending" && <p>{state?.self ? "请房主核对下面的本机名称，再允许加入。" : "正在加密连接房主…"}</p>}
             {state?.self && <p>本机：<strong data-testid="self">{state.self}</strong></p>}
           </>}
           <div className={s.actions}>
-            {available && <button data-testid="discover" className={s.primary} onClick={discover}>
-              {phase === "closed" ? "重新查找" : "查找附近房间"}<ArrowRight size={17} aria-hidden />
+            {available && <button data-testid="discover" className={s.primary} onClick={discoverLan}>
+              {phase === "closed" ? "重新查找本地房间" : "查找本地房间"}<ArrowRight size={17} aria-hidden />
             </button>}
-            {phase === "found" && <button data-testid="join" className={s.primary} onClick={() => session.current?.join()}>申请加入</button>}
+            {phase === "found" && <button data-testid="join" className={s.primary} onClick={join}>{mode === "lan" ? "指纹一致，申请加入" : "申请加入"}</button>}
             {!available && <button data-testid="leave" onClick={leave}>{phase === "finding" ? "停止查找" : "取消"}</button>}
           </div>
         </section>
@@ -418,7 +507,7 @@ export default function Guest() {
       {state?.notice && <p className={s.notice} data-testid="sidesend-notice" role="status">{state.notice}</p>}
       {state?.family && (phase === "finding" || phase === "closed") && <p className={s.muted} data-testid="discovery-family">匹配连接：{state.family}（不显示 IP）</p>}
       {panels.map(panel => <Device key={panel.id} panel={panel} />)}
-      {available && <Install />}
+      {available && <Install discoverExtension={discoverExtension} />}
       <Help />
     </div>
   );
