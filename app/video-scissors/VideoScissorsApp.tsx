@@ -61,6 +61,7 @@ export default function VideoScissorsApp() {
     <VideoScissorsView
       remoteAvailable={remoteAvailable}
       frameOnly={snapshot.frameOnly}
+      diagnostics={snapshot.diagnostics}
       canCut={snapshot.canCut}
       canMute={snapshot.canMute}
       fileName={snapshot.fileName}

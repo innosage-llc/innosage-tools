@@ -2,7 +2,7 @@
 
 import { useRef, useState } from 'react';
 import { MAX_MUTE_RANGES, type AudioMute } from '@/lib/video-scissors-audio';
-import { FRAME_ONLY_MESSAGE, MUTE_ONLY_MESSAGE } from '@/lib/video-scissors';
+import { FRAME_ONLY_MESSAGE, MUTE_ONLY_MESSAGE, type SourceDiagnostics } from '@/lib/video-scissors';
 import { ToolsLayout } from '@/components/ToolsLayout';
 import {
   Scissors,
@@ -26,6 +26,7 @@ import {
 export interface VideoScissorsViewProps {
   remoteAvailable: boolean;
   frameOnly: boolean;
+  diagnostics: SourceDiagnostics | null;
   canCut: boolean;
   canMute: boolean;
   frameUrl: string | null;
@@ -68,7 +69,7 @@ function formatSeconds(sec: number): string {
 
 export default function VideoScissorsView({
   remoteAvailable,
-  frameOnly, canCut, canMute, frameUrl, frameTimeSeconds, onCapture, onDownloadFrame,
+  frameOnly, diagnostics, canCut, canMute, frameUrl, frameTimeSeconds, onCapture, onDownloadFrame,
   fileName,
   duration,
   originalUrl,
@@ -264,6 +265,19 @@ export default function VideoScissorsView({
 
           {frameOnly && <p className="rounded-xl border border-orange-200 bg-orange-50 p-4 text-sm text-orange-900">{FRAME_ONLY_MESSAGE}</p>}
           {canMute && !canCut && <p className="rounded-xl border border-orange-200 bg-orange-50 p-4 text-sm text-orange-900">{MUTE_ONLY_MESSAGE}</p>}
+
+          {diagnostics && <details open={!canMute} className="min-w-0 rounded-xl border border-zinc-200 bg-zinc-50 p-3 text-sm text-zinc-800">
+            <summary className="cursor-pointer font-semibold">Source details · checked locally</summary>
+            {diagnostics.blocked && <p className="mt-2 font-medium text-orange-900">Why muting is unavailable: {diagnostics.blocked}</p>}
+            <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+              <dt>Container</dt><dd>{diagnostics.container ?? 'Not detected'}</dd>
+              <dt>Video</dt><dd>{diagnostics.video?.toUpperCase() ?? 'Not detected'}{diagnostics.codecTag ? ` · ${diagnostics.codecTag}` : ''}{diagnostics.pixelFormat ? ` · ${diagnostics.pixelFormat}` : ''}{diagnostics.bitDepth ? ` · ${diagnostics.bitDepth}-bit` : ''}{diagnostics.color ? ` · ${diagnostics.color}` : ''}</dd>
+              <dt>Audio</dt><dd>{diagnostics.audio ?? 'Not detected'}{diagnostics.tracks ? ` · ${diagnostics.tracks.audio} track${diagnostics.tracks.audio === 1 ? '' : 's'}` : ''}</dd>
+              <dt>Resolution</dt><dd>{diagnostics.width && diagnostics.height ? `${diagnostics.width} × ${diagnostics.height}` : 'Not detected'}{diagnostics.fps ? ` · ${diagnostics.fps} fps` : ''}</dd>
+              <dt>Length/size</dt><dd>{diagnostics.duration ? `${diagnostics.duration.toFixed(2)} s · ` : ''}{(diagnostics.bytes / 1_000_000).toFixed(2)} MB</dd>
+            </dl>
+            <p className="mt-2 text-xs text-zinc-600">100 MB and 300 seconds maximum. Cut up to 1080p/30 fps. Compatible MOV can mute without cutting up to 4096 × 2160 pixels (or portrait equivalent) and 60 fps.</p>
+          </details>}
 
           {/* Step 2: Video Preview */}
           <div className="space-y-4 pt-4 border-t border-zinc-200">
@@ -682,7 +696,7 @@ export default function VideoScissorsView({
                 <Film className="w-4 h-4 text-zinc-500 shrink-0 mt-0.5" />
                 <div>
                   <strong className="text-zinc-900">Supported Input:</strong>{' '}
-                  PNG: browser-playable MP4 or MOV. Cut or mute: H.264 video with AAC (or 16-bit PCM audio in MOV).
+                  PNG: browser-playable MP4 or MOV. Cut: H.264 video with AAC (or 16-bit PCM audio in MOV). Compatible single-track H.264 or HVC1 MOV can also mute without re-encoding video, subject to local playback and limits.
                 </div>
               </div>
 

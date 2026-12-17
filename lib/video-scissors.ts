@@ -8,6 +8,8 @@ export const VIDEO_SCISSORS_LIMITS = {
   maxFramePixels: 4096 * 4096,
   maxFrameDimension: 4096,
   maxFramesPerSecond: 30,
+  maxMuteFramesPerSecond: 60,
+  maxMutePixels: 4096 * 2160,
   maxClips: 20,
   maxOutputSeconds: 300,
   rememberedOperations: 20,
@@ -56,7 +58,32 @@ export interface VideoMetadata {
   videoCodec: string | null;
   audioCodec: string | null;
   container?: 'quicktime';
+  details?: SourceMediaDetails;
 }
+
+export interface SourceMediaDetails {
+  container: string | null;
+  video: string | null;
+  audio: string | null;
+  pixelFormat: string | null;
+  bitDepth: number | null;
+  color: string | null;
+  colorSignature: string | null;
+  codecTag: string | null;
+  rotation: number;
+  tracks: { video: number; audio: number } | null;
+  width: number | null;
+  height: number | null;
+  fps: number | null;
+  duration: number | null;
+}
+
+export type SourceDiagnostics = SourceMediaDetails & { bytes: number; blocked: string | null };
+const emptyDetails = (): SourceMediaDetails => ({
+  container: null, video: null, audio: null, pixelFormat: null, bitDepth: null, color: null,
+  colorSignature: null, codecTag: null, rotation: 0, tracks: null,
+  width: null, height: null, fps: null, duration: null,
+});
 
 function parseClock(value: string): number | null {
   const match = /^(\d+):(\d{2}):(\d{2}(?:\.\d+)?)$/.exec(value);
@@ -66,12 +93,15 @@ function parseClock(value: string): number | null {
 
 // Only media inspection/validation failures may use the native fallback.
 // Processor loading or infrastructure failures keep their actionable error.
-export class VideoInspectionError extends Error {}
+export class VideoInspectionError extends Error {
+  readonly details?: SourceMediaDetails;
+  constructor(message: string, details?: SourceMediaDetails) { super(message); this.details = details; }
+}
 
 const EDITABLE_MOV_PCM = /^(?:pcm_s16le|pcm_s16be)$/;
 const EDITABLE_CODECS = 'Use H.264 video and AAC audio (or 16-bit PCM audio in MOV) to cut or mute.';
 
-export function parseFfmpegMetadata(log: string): VideoMetadata {
+export function parseFfmpegMetadata(log: string, reportDetails = false): VideoMetadata {
   // The zero-frame inspection also reports its null output codecs. Only the
   // input section describes the selected media.
   log = log.split(/\n\s*(?:Stream mapping:|Output #)/, 1)[0];
@@ -95,23 +125,56 @@ export function parseFfmpegMetadata(log: string): VideoMetadata {
   const quicktime = /^\s*major_brand\s*:\s*qt\s*$/im.test(formatMetadata);
   const readAudioCodec = (line: string) => /\bAudio:\s*(\w+)/i.exec(line)?.[1].toLowerCase();
   const audioCodec = audioLine && readAudioCodec(audioLine);
-  // Copy only a verified hvc1 8-bit Main, SDR QuickTime track. Never relabel
-  // hev1, attempt an HDR/ProRes conversion, or silently use alternate streams.
-  const hevc = quicktime && videoLines.length === 1 && audioLines.length === 1 && audioCodec === 'aac' &&
-    /Video:\s*hevc\s*\(Main\)\s*\(hvc1\s*\//i.test(videoLine ?? '') && /,\s*yuv420p(?:\(|,|\s)/i.test(videoLine) &&
-    !/dovi|dolby vision|smpte2084|arib-std-b67|bt2020|hdr10|mastering display|content light/i.test(log);
+  const videoCodec = videoLine && /\bVideo:\s*(\w+)/i.exec(videoLine)?.[1].toLowerCase();
+  const dimensions = videoLine && /(?:^|\s)(\d{2,5})x(\d{2,5})(?:\s|,|$)/.exec(videoLine);
+  const frameRate = videoLine && /(?:^|\s)(\d+(?:\.\d+)?)\s+fps\b/.exec(videoLine);
+  const duration = durationMatch ? parseClock(durationMatch[1]) : null;
+  const pixelFormat = videoLine && /,\s*((?:yuva?|yuvj|gbr|rgb|bgr|nv|p0)[a-z0-9]{2,16})(?:\(|,|\s)/i.exec(videoLine)?.[1];
+  const declaredBits = pixelFormat && /p(9|10|12|14|16)(?:le|be)$/i.exec(pixelFormat)?.[1];
+  const dolby = /dovi|dolby vision/i.test(log);
+  const hlg = /arib-std-b67/i.test(videoLine ?? '');
+  const pq = /smpte2084/i.test(videoLine ?? '');
+  const linesForVideo = videoLine ?? '';
+  const codecTag = /\(([a-z0-9]{4})\s*\/\s*0x[a-f0-9]+\)/i.exec(linesForVideo)?.[1].toLowerCase() ?? null;
+  const videoPixelAttrs = /,\s*[a-z0-9]{3,20}\(([^()]{0,80})\),\s*\d{2,5}x\d{2,5}\b/i.exec(linesForVideo)?.[1];
+  const colorSignature = videoPixelAttrs?.split(/[,/]/).map(tag => tag.trim().toLowerCase())
+    .filter(tag => /^(?:tv|pc|bt709|bt2020|bt2020nc|bt2020c|smpte170m|smpte2084|arib-std-b67)$/.test(tag)).join('/') || null;
+  const rotation = Number(/display\s*matrix:\s+rotation of (-?\d+(?:\.\d+)?) degrees/i.exec(log)?.[1] ?? 0);
+  const details: SourceMediaDetails = {
+    container: quicktime ? 'QuickTime MOV' : 'MP4-family',
+    video: videoCodec ?? null, audio: audioCodec ?? 'No audio track',
+    pixelFormat: pixelFormat || null, bitDepth: declaredBits ? Number(declaredBits) : /^(?:yuvj?\d{3}p|yuva\d{3}p|nv12|nv21)$/i.test(pixelFormat || '') ? 8 : null,
+    color: dolby ? 'Dolby Vision' : hlg ? 'HLG' : pq ? 'PQ' : /bt2020/i.test(videoLine ?? '') ? 'BT.2020' : /bt709/i.test(videoLine ?? '') ? 'BT.709' : null,
+    colorSignature, codecTag, rotation, tracks: { video: videoLines.length, audio: audioLines.length },
+    width: dimensions ? Number(dimensions[1]) : null, height: dimensions ? Number(dimensions[2]) : null,
+    fps: frameRate ? Number(frameRate[1]) : null, duration,
+  };
+  // Only bounded, browser-playable profiles tested with packet-copy. Never
+  // relabel hev1, transcode HDR, or silently drop an alternate audio stream.
+  const hevcSingle = quicktime && codecTag === 'hvc1' && videoLines.length === 1 && audioLines.length === 1 && audioCodec === 'aac';
+  const dynamicOrUnverifiedHdr = /dovi|dolby vision|smpte2084|hdr10|mastering display|content light/i.test(log);
+  const hevcMain = /Video:\s*hevc\s*\(Main\)/i.test(linesForVideo) &&
+    pixelFormat === 'yuv420p' && !hlg && !/bt2020/i.test(linesForVideo);
+  const hevcHlg = /Video:\s*hevc\s*\(Main 10\)/i.test(linesForVideo) && pixelFormat === 'yuv420p10le' &&
+    /bt2020nc\/bt2020\/arib-std-b67/i.test(linesForVideo);
+  const hevc = hevcSingle && !dynamicOrUnverifiedHdr && (hevcMain || hevcHlg);
   if (!videoLine || (!hevc && videoLines.some((line) => !/Video:\s*h264\b/i.test(line))) || !audioCodec ||
     audioLines.some(line => {
       const codec = readAudioCodec(line);
       return codec !== 'aac' && !(quicktime && codec && EDITABLE_MOV_PCM.test(codec));
     })) {
-    throw new VideoInspectionError(`The selected file is not a supported MP4 or MOV for editing. ${EDITABLE_CODECS}`);
+    const reason = !audioCodec ? 'No audio track to mute.'
+      : videoCodec === 'hevc' ? (!quicktime ? 'HEVC muting currently requires QuickTime MOV.'
+        : videoLines.length !== 1 || audioLines.length !== 1 ? 'HEVC muting requires one video track and one audio track.'
+        : audioCodec !== 'aac' ? 'HEVC muting requires an AAC audio track.'
+        : dolby ? 'Dolby Vision MOV has no verified mute-only export path.'
+        : !/\(hvc1\s*\//i.test(videoLine ?? '') ? 'HEVC muting requires an HVC1-encoded MOV.'
+        : 'This HEVC video profile or color format is not qualified for mute-only export.')
+      : EDITABLE_CODECS;
+    throw new VideoInspectionError(`The selected file is not a supported MP4 or MOV for editing. ${reason}`, details);
   }
-  const dimensions = videoLine && /(?:^|\s)(\d{2,5})x(\d{2,5})(?:\s|,|$)/.exec(videoLine);
-  const frameRate = videoLine && /(?:^|\s)(\d+(?:\.\d+)?)\s+fps\b/.exec(videoLine);
-  const duration = durationMatch ? parseClock(durationMatch[1]) : null;
   if (!duration || !dimensions || !frameRate) {
-    throw new VideoInspectionError('The selected file is not a supported MP4 or MOV video or is corrupt.');
+    throw new VideoInspectionError('Could not verify source duration, resolution or frame rate for editing.', details);
   }
   return {
     duration,
@@ -120,15 +183,25 @@ export function parseFfmpegMetadata(log: string): VideoMetadata {
     framesPerSecond: Number(frameRate[1]),
     videoCodec: hevc ? 'hevc' : 'h264',
     audioCodec,
+    ...(reportDetails ? { details } : {}),
     ...(quicktime ? { container: 'quicktime' as const } : {}),
   };
 }
 
-export const MUTE_ONLY_MESSAGE = 'HEVC MOV: local audio muting only. MP4 export keeps the HEVC video unchanged. To cut or add a title card, use H.264.';
-export const FRAME_ONLY_MESSAGE = 'Frame-only: PNG extraction works locally. To cut or mute, use H.264 video with AAC (or 16-bit PCM in MOV), ≤1080p and ≤30 fps.';
+export function verifyCopiedVideoDetails(source: SourceMediaDetails, output: SourceMediaDetails): void {
+  const fields = ['video', 'codecTag', 'pixelFormat', 'bitDepth', 'color', 'colorSignature', 'rotation', 'width', 'height', 'fps'] as const;
+  if (fields.some(key => source[key] !== output[key]) || output.audio !== 'aac' || output.tracks?.video !== 1 || output.tracks.audio !== 1 ||
+    !source.duration || !output.duration || Math.abs(source.duration - output.duration) > .1) {
+    throw new Error('The video metadata changed during audio-only export. The previous preview was kept.');
+  }
+}
+
+export const MUTE_ONLY_MESSAGE = 'This MOV supports local audio muting, not cutting or title cards. MP4 export copies the original video without re-encoding.';
+export const FRAME_ONLY_MESSAGE = 'Frame-only: PNG extraction works locally. To cut, use H.264 video with AAC (or 16-bit PCM in MOV), ≤1080p and ≤30 fps.';
 
 export interface VideoScissorsSnapshot {
   frameOnly: boolean;
+  diagnostics: SourceDiagnostics | null;
   canCut: boolean;
   canMute: boolean;
   frameUrl: string | null;
@@ -188,6 +261,11 @@ export function validateSourceSize(bytes: number): void {
   }
 }
 
+export function needsMuteOnly(metadata: VideoMetadata): boolean {
+  return metadata.videoCodec === 'hevc' || (metadata.container === 'quicktime' && metadata.videoCodec === 'h264' &&
+    (metadata.width * metadata.height > VIDEO_SCISSORS_LIMITS.maxPixels || (metadata.framesPerSecond ?? 0) > VIDEO_SCISSORS_LIMITS.maxFramesPerSecond));
+}
+
 export function validateMetadata(metadata: VideoMetadata): void {
   if (!Number.isFinite(metadata.duration) || metadata.duration <= 0) {
     throw new Error('The video duration could not be read. Check that the file is not corrupt.');
@@ -198,11 +276,20 @@ export function validateMetadata(metadata: VideoMetadata): void {
   if (!Number.isInteger(metadata.width) || !Number.isInteger(metadata.height) || metadata.width <= 0 || metadata.height <= 0) {
     throw new Error('The video dimensions could not be read. Check that the file is not corrupt.');
   }
-  if (metadata.width * metadata.height > VIDEO_SCISSORS_LIMITS.maxPixels) {
-    throw new Error('Choose a video with no more than 1080p pixels.');
+  const muteOnly = needsMuteOnly(metadata);
+  const maxPixels = muteOnly ? VIDEO_SCISSORS_LIMITS.maxMutePixels : VIDEO_SCISSORS_LIMITS.maxPixels;
+  if (metadata.width * metadata.height > maxPixels ||
+    (muteOnly && (Math.max(metadata.width, metadata.height) > VIDEO_SCISSORS_LIMITS.maxFrameDimension || Math.min(metadata.width, metadata.height) > 2160))) {
+    throw new Error(muteOnly ? 'Mute-only exceeds 4096 × 2160 pixels (or portrait equivalent).' : 'Choose a video with no more than 1080p pixels.');
   }
-  if (metadata.framesPerSecond === null || !Number.isFinite(metadata.framesPerSecond) || metadata.framesPerSecond <= 0 || metadata.framesPerSecond > VIDEO_SCISSORS_LIMITS.maxFramesPerSecond) {
-    throw new Error('Choose a video recorded at no more than 30 frames per second.');
+  if (muteOnly && metadata.details?.tracks && (metadata.details.tracks.video !== 1 || metadata.details.tracks.audio !== 1)) throw new Error('Mute-only export needs exactly one video track and one audio track.');
+  if (muteOnly && metadata.videoCodec === 'h264' && metadata.details &&
+    (metadata.details.bitDepth !== 8 || ['Dolby Vision', 'HLG', 'PQ', 'BT.2020'].includes(metadata.details.color ?? ''))) {
+    throw new Error('This H.264 MOV bit depth or color profile is not qualified for mute-only export.');
+  }
+  const fpsLimit = muteOnly ? VIDEO_SCISSORS_LIMITS.maxMuteFramesPerSecond : VIDEO_SCISSORS_LIMITS.maxFramesPerSecond;
+  if (metadata.framesPerSecond === null || !Number.isFinite(metadata.framesPerSecond) || metadata.framesPerSecond <= 0 || metadata.framesPerSecond > fpsLimit) {
+    throw new Error(`Choose a video recorded at no more than ${fpsLimit} frames per second.`);
   }
   const editableAudio = metadata.audioCodec === 'aac' ||
     (metadata.container === 'quicktime' && metadata.audioCodec && EDITABLE_MOV_PCM.test(metadata.audioCodec));
@@ -271,6 +358,7 @@ export class VideoScissorsController {
   private completed: StableView | null = null;
   private snapshot: VideoScissorsSnapshot = {
     frameOnly: false,
+    diagnostics: null,
     canCut: false,
     canMute: false,
     frameUrl: null,
@@ -336,6 +424,7 @@ export class VideoScissorsController {
     this.latestMute = [];
     this.snapshot = {
       frameOnly: false,
+      diagnostics: null,
       canCut: false,
       canMute: false,
       frameUrl: null,
@@ -403,7 +492,7 @@ export class VideoScissorsController {
       return Promise.resolve();
     }
     const source = this.source, metadata = this.metadata;
-    const nativeFrames = this.snapshot.frameOnly || metadata.videoCodec === 'hevc';
+    const nativeFrames = !this.snapshot.canCut;
     const abort = new AbortController(), generation = this.snapshot.sourceGeneration;
     this.acceptedIds.add(command.operationId);
     this.active = { id: command.operationId, kind: 'extractframe', sourceGeneration: generation, abort };
@@ -559,6 +648,9 @@ export class VideoScissorsController {
   }
 
   private async inspectSource(file: File, id: string, generation: number, abort: AbortController): Promise<void> {
+    let record = emptyDetails();
+    let blocked: string | null = null;
+    const facts = () => ({ ...record, bytes: file.size, blocked });
     try {
       validateSourceSize(file.size);
       let metadata: VideoMetadata;
@@ -568,22 +660,29 @@ export class VideoScissorsController {
       try {
         metadata = await this.renderer.inspect(file, abort.signal);
         inspected = true;
+        record = metadata.details ?? { ...emptyDetails(), duration: metadata.duration, fps: metadata.framesPerSecond,
+          width: metadata.width, height: metadata.height, video: metadata.videoCodec, audio: metadata.audioCodec,
+          container: metadata.container === 'quicktime' ? 'QuickTime MOV' : 'MP4-family' };
         validateMetadata(metadata);
       } catch (error) {
         abort.signal.throwIfAborted();
+        if (error instanceof VideoInspectionError && error.details) record = error.details;
+        blocked = this.message(error, 'This input cannot be edited.');
         if ((!inspected && !(error instanceof VideoInspectionError)) || !this.renderer.inspectBrowser || !this.renderer.extractBrowserFrame) throw error;
         const native = await this.renderer.inspectBrowser(file, abort.signal);
         validateBrowserMetadata(native);
+        record = { ...record, duration: record.duration ?? native.duration, width: record.width ?? native.width, height: record.height ?? native.height };
         // Browser APIs cannot establish codec or frame rate. Never infer Cut eligibility.
         metadata = { ...native, framesPerSecond: null, videoCodec: null, audioCodec: null };
         frameOnly = true;
       }
-      if (!frameOnly && metadata.videoCodec === 'hevc') {
+      if (!frameOnly && needsMuteOnly(metadata)) {
         if (!this.renderer.inspectBrowser || !this.renderer.extractBrowserFrame) throw new VideoInspectionError(EDITABLE_CODECS);
         const native = await this.renderer.inspectBrowser(file, abort.signal);
         validateBrowserMetadata(native);
         if (Math.abs(native.duration - metadata.duration) > .1) {
           metadata = { ...native, framesPerSecond: null, videoCodec: null, audioCodec: null };
+          blocked = 'Container time and browser preview duration differ; mute ranges cannot be aligned safely.';
           frameOnly = true;
         } else {
           muteOnly = true;
@@ -597,7 +696,7 @@ export class VideoScissorsController {
       this.metadata = metadata;
       this.active = null;
       this.operationStatuses.set(id, 'completed');
-      this.snapshot = { ...this.snapshot, version: this.snapshot.version + 1, duration: metadata.duration, frameOnly, canCut: !frameOnly && !muteOnly, canMute: !frameOnly, busy: false, status: frameOnly ? FRAME_ONLY_MESSAGE : muteOnly ? MUTE_ONLY_MESSAGE : 'Video ready. Clip times use the original video.', error: null };
+      this.snapshot = { ...this.snapshot, version: this.snapshot.version + 1, duration: metadata.duration, diagnostics: facts(), frameOnly, canCut: !frameOnly && !muteOnly, canMute: !frameOnly, busy: false, status: frameOnly ? FRAME_ONLY_MESSAGE : muteOnly ? MUTE_ONLY_MESSAGE : 'Video ready. Clip times use the original video.', error: null };
       this.publish();
     } catch (error) {
       if (!this.isActive(id, generation)) {
@@ -606,7 +705,7 @@ export class VideoScissorsController {
       }
       this.active = null;
       this.operationStatuses.set(id, abort.signal.aborted ? 'cancelled' : 'failed');
-      this.snapshot = { ...this.snapshot, version: this.snapshot.version + 1, duration: 0, busy: false, status: '', error: abort.signal.aborted ? 'Video inspection was cancelled.' : this.message(error, 'The selected file is not a supported MP4 or MOV video.') };
+      this.snapshot = { ...this.snapshot, version: this.snapshot.version + 1, duration: 0, diagnostics: abort.signal.aborted ? null : { ...facts(), blocked: this.message(error, 'The selected file cannot be opened locally.') }, busy: false, status: '', error: abort.signal.aborted ? 'Video inspection was cancelled.' : this.message(error, 'The selected file is not a supported MP4 or MOV video.') };
       this.publish();
     }
   }

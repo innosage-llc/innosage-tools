@@ -11,6 +11,7 @@ import {
   validateMetadata,
   validateSourceSize,
   validateVideoClips,
+  verifyCopiedVideoDetails,
   videoScissorsFilter,
   type VideoClip,
   type VideoMetadata,
@@ -181,7 +182,7 @@ test('QuickTime MOV brand qualifies H.264 + 16-bit PCM, without loosening MP4 or
   }
   assert.throws(() => parseFfmpegMetadata(makeLog('isom','h264','pcm_s16le')), /16-bit PCM audio in MOV/);
   assert.throws(() => parseFfmpegMetadata(makeLog('qt  ','h264','pcm_s24le')), /16-bit PCM audio in MOV/);
-  assert.throws(() => parseFfmpegMetadata(makeLog('qt  ','hevc','aac')), /H.264 video/);
+  assert.throws(() => parseFfmpegMetadata(makeLog('qt  ','hevc','aac')), /HEVC muting requires an HVC1/);
 });
 
 test('export replaces the original MOV suffix with muted MP4', async () => {
@@ -229,6 +230,40 @@ test('verified 8-bit HVC1 QuickTime is mute-only; HDR and alternate tracks stay 
   await controller.cut(cmd('mute-iphone'));
   assert.equal(controller.createDownload()?.fileName,'iphone-muted.mp4');
   assert.deepEqual(rendered,[[]]);
+});
+
+test('source diagnostics preserve local media facts and report a specific reason for unavailable mute', async () => {
+  const input = [
+    "Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'source.mp4':",
+    '    major_brand : qt',
+    '  Duration: 00:00:06.00, start: 0.000000',
+    '    Stream #0:0: Video: hevc (Main 10) (hvc1 / 0x31637668), yuv420p10le(tv, bt2020nc/bt2020/arib-std-b67, progressive), 3840x2160, 60 fps',
+    '      Display Matrix: rotation of 90.00 degrees',
+    '    Stream #0:1: Audio: aac (LC), 48000 Hz, mono',
+  ].join('\n');
+  const qualified = parseFfmpegMetadata(input, true);
+  validateMetadata(qualified);
+  assert.equal(qualified.details?.container,'QuickTime MOV');
+  assert.equal(qualified.details?.color,'HLG');
+  assert.equal(qualified.details?.bitDepth,10);
+  assert.equal(qualified.details?.rotation,90);
+  verifyCopiedVideoDetails(qualified.details!,{...qualified.details!,container:'MP4-family'});
+  assert.throws(()=>verifyCopiedVideoDetails(qualified.details!,{...qualified.details!,colorSignature:'tv/bt709'}),/metadata changed/);
+  assert.throws(()=>verifyCopiedVideoDetails(qualified.details!,{...qualified.details!,rotation:0}),/metadata changed/);
+  assert.throws(()=>validateMetadata({...qualified,framesPerSecond:61}),/no more than 60/);
+  assert.throws(()=>validateMetadata({...qualified,height:2161}),/4096/);
+  const {controller}=harness({
+    inspect:async()=>parseFfmpegMetadata(input + '\n        DOVI configuration record: profile: 8',true),
+    inspectBrowser:async()=>({duration:6,width:2160,height:3840}),
+    extractBrowserFrame:async()=>new Blob(['png'],{type:'image/png'}),
+  });
+  await controller.selectSource(file('dolby.mov',12345));
+  const snapshot=controller.getSnapshot();
+  assert.equal(snapshot.frameOnly,true);
+  assert.equal(snapshot.canMute,false);
+  assert.match(snapshot.diagnostics?.blocked ?? '',/Dolby Vision MOV/);
+  assert.deepEqual([snapshot.diagnostics?.video,snapshot.diagnostics?.audio,snapshot.diagnostics?.width,snapshot.diagnostics?.height,snapshot.diagnostics?.fps,snapshot.diagnostics?.bytes],
+    ['hevc','aac',3840,2160,60,12345]);
 });
 
 test('clip validation keeps original-relative order and enforces every range and output bound', () => {
