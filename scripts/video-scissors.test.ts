@@ -250,6 +250,9 @@ test('source diagnostics preserve local media facts and report a specific reason
   verifyCopiedVideoDetails(qualified.details!,{...qualified.details!,container:'MP4-family'});
   assert.throws(()=>verifyCopiedVideoDetails(qualified.details!,{...qualified.details!,colorSignature:'tv/bt709'}),/metadata changed/);
   assert.throws(()=>verifyCopiedVideoDetails(qualified.details!,{...qualified.details!,rotation:0}),/metadata changed/);
+  assert.throws(()=>verifyCopiedVideoDetails({...qualified.details!,colorSignature:null},{...qualified.details!,colorSignature:null}),/metadata changed/);
+  assert.throws(()=>parseFfmpegMetadata(input.replace('tv, bt2020nc/bt2020/arib-std-b67, progressive','missing tuple, arib-std-b67, progressive'),true),/not qualified/);
+  assert.throws(()=>verifyCopiedVideoDetails({...qualified.details!,rotation:null},{...qualified.details!,rotation:null}),/metadata changed/);
   assert.throws(()=>validateMetadata({...qualified,framesPerSecond:61}),/no more than 60/);
   assert.throws(()=>validateMetadata({...qualified,height:2161}),/4096/);
   const {controller}=harness({

@@ -70,7 +70,7 @@ export interface SourceMediaDetails {
   color: string | null;
   colorSignature: string | null;
   codecTag: string | null;
-  rotation: number;
+  rotation: number | null;
   tracks: { video: number; audio: number } | null;
   width: number | null;
   height: number | null;
@@ -100,6 +100,7 @@ export class VideoInspectionError extends Error {
 
 const EDITABLE_MOV_PCM = /^(?:pcm_s16le|pcm_s16be)$/;
 const EDITABLE_CODECS = 'Use H.264 video and AAC audio (or 16-bit PCM audio in MOV) to cut or mute.';
+const HLG_COLOR_TUPLE = /(?:^|\/)bt2020nc\/bt2020\/arib-std-b67$/;
 
 export function parseFfmpegMetadata(log: string, reportDetails = false): VideoMetadata {
   // The zero-frame inspection also reports its null output codecs. Only the
@@ -139,7 +140,8 @@ export function parseFfmpegMetadata(log: string, reportDetails = false): VideoMe
   const videoPixelAttrs = /,\s*[a-z0-9]{3,20}\(([^()]{0,80})\),\s*\d{2,5}x\d{2,5}\b/i.exec(linesForVideo)?.[1];
   const colorSignature = videoPixelAttrs?.split(/[,/]/).map(tag => tag.trim().toLowerCase())
     .filter(tag => /^(?:tv|pc|bt709|bt2020|bt2020nc|bt2020c|smpte170m|smpte2084|arib-std-b67)$/.test(tag)).join('/') || null;
-  const rotation = Number(/display\s*matrix:\s+rotation of (-?\d+(?:\.\d+)?) degrees/i.exec(log)?.[1] ?? 0);
+  const angle = /display\s*matrix:\s+rotation of (-?\d+(?:\.\d+)?) degrees/i.exec(log)?.[1];
+  const rotation = angle !== undefined ? Number(angle) : /display\s*matrix:/i.test(log) ? null : 0;
   const details: SourceMediaDetails = {
     container: quicktime ? 'QuickTime MOV' : 'MP4-family',
     video: videoCodec ?? null, audio: audioCodec ?? 'No audio track',
@@ -156,7 +158,7 @@ export function parseFfmpegMetadata(log: string, reportDetails = false): VideoMe
   const hevcMain = /Video:\s*hevc\s*\(Main\)/i.test(linesForVideo) &&
     pixelFormat === 'yuv420p' && !hlg && !/bt2020/i.test(linesForVideo);
   const hevcHlg = /Video:\s*hevc\s*\(Main 10\)/i.test(linesForVideo) && pixelFormat === 'yuv420p10le' &&
-    /bt2020nc\/bt2020\/arib-std-b67/i.test(linesForVideo);
+    details.color === 'HLG' && HLG_COLOR_TUPLE.test(details.colorSignature ?? '');
   const hevc = hevcSingle && !dynamicOrUnverifiedHdr && (hevcMain || hevcHlg);
   if (!videoLine || (!hevc && videoLines.some((line) => !/Video:\s*h264\b/i.test(line))) || !audioCodec ||
     audioLines.some(line => {
@@ -190,7 +192,10 @@ export function parseFfmpegMetadata(log: string, reportDetails = false): VideoMe
 
 export function verifyCopiedVideoDetails(source: SourceMediaDetails, output: SourceMediaDetails): void {
   const fields = ['video', 'codecTag', 'pixelFormat', 'bitDepth', 'color', 'colorSignature', 'rotation', 'width', 'height', 'fps'] as const;
-  if (fields.some(key => source[key] !== output[key]) || output.audio !== 'aac' || output.tracks?.video !== 1 || output.tracks.audio !== 1 ||
+  const hlg = source.color === 'HLG' || output.color === 'HLG';
+  if ((hlg && (!HLG_COLOR_TUPLE.test(source.colorSignature ?? '') || !HLG_COLOR_TUPLE.test(output.colorSignature ?? ''))) ||
+    source.rotation === null || output.rotation === null ||
+    fields.some(key => source[key] !== output[key]) || output.audio !== 'aac' || output.tracks?.video !== 1 || output.tracks.audio !== 1 ||
     !source.duration || !output.duration || Math.abs(source.duration - output.duration) > .1) {
     throw new Error('The video metadata changed during audio-only export. The previous preview was kept.');
   }
