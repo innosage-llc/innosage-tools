@@ -1,0 +1,38 @@
+.panel {
+  background: #fffaf1;
+  border: 1px solid #edddc4;
+  border-radius: 14px;
+  margin-top: 20px;
+  padding: clamp(16px, 3vw, 24px);
+}
+
+.panel h2 { margin-bottom: 8px; }
+.panel > p + p { margin-top: 6px; }
+
+.peer {
+  border-top: 1px solid #e9ddca;
+  margin-top: 14px;
+  padding-top: 14px;
+}
+
+.picker { position: relative; overflow: hidden; }
+.picker:focus-within { outline: 3px solid #c36522; outline-offset: 3px; }
+.fileInput {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.fileInput:disabled { cursor: wait; }
+.transfers { margin-top: 10px; }
+.transfer { border-top: 1px solid #e9ddca; }
+.description { flex: 1 1 235px; min-width: 0; }
+.description strong { unicode-bidi: isolate; overflow-wrap: anywhere; }
+.description progress { width: 100%; height: 9px; accent-color: var(--green); }
+
+@media (max-width: 550px) {
+  .peer > div { align-items: flex-start; }
+  .peer h3 { flex-basis: 100%; }
+}

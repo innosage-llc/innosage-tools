@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "SideSend Host · 桌边传房主",
+  "description": "创建临时房间，并在此标签页核准同网访客。访客间的文件不会经过房主。仅供 InnoSage Tools 测试版。",
+  "version": "0.1.1",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAts1ldlqgMrwzkac3SkSVSk0KbwWVQyr9E+8OitY6uHROKxoRmA40z40g3AFOmSienXUoCnRjFK/f1EvTfJb88p+TKpAsnShbZccB7bcFAp6XPTiNYZUepnIW4kCpFg2cMzJDF8QQ1yl4Imfx4l9fIJFX6LCSLWP5Yvkssc+YJgUfJVM8BEiuhtr18bSgFy4N11V10OM7PY8W+cn28Lu//m+1GSVOSQPiRJ6QR8rZnFvC/6g06zQgHSTrSqOTUiCgvkwfW/Em8wLpqOus6gPJCStIpH0TzOd49TirIR9kmDJGZLuleb5UjIWiN2DaB9Ra2t/73OL+wuO9Xq5Gq6lDbQIDAQAB",
+  "action": {
+    "default_title": "打开桌边传房主页面"
+  },
+  "background": {
+    "service_worker": "launch.js"
+  },
+  "content_security_policy": {
+    "extension_pages": "default-src 'none'; script-src 'self'; style-src 'self'; object-src 'none'; connect-src wss://innosage-sidesend-staging.innosage-draft.workers.dev; base-uri 'none'; frame-ancestors 'none'"
+  }
+}

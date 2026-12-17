@@ -13,6 +13,10 @@ export async function openDestination(name: string): Promise<Destination> {
     const handle = await window.showSaveFilePicker({ suggestedName: name });
     return { handle, writer: await handle.createWritable() };
   }
+  return openTemporaryDestination();
+}
+
+export async function openTemporaryDestination(): Promise<Destination> {
   const directory = await navigator.storage.getDirectory();
   const handle = await directory.getFileHandle(`tablesend-${crypto.randomUUID()}.part`, { create: true });
   try {

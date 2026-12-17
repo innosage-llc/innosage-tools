@@ -1,0 +1,52 @@
+.panel {
+  display: grid;
+  gap: 10px;
+  border: 1px solid #e7e3dc;
+  border-radius: 16px;
+  background: #fffcf6;
+  padding: 18px;
+}
+
+.panel h2,
+.panel p {
+  margin: 0;
+}
+
+.address {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  font-weight: 600;
+}
+
+.address input {
+  width: min(100%, 32ch);
+  min-width: 0;
+  min-height: 44px;
+  padding: 4px 11px;
+  border: 1px solid #c9c3b8;
+  border-radius: 8px;
+  background: #fff;
+  color: #26231d;
+  font: inherit;
+  font-family: ui-monospace, monospace;
+}
+
+.address input:focus-visible {
+  outline: 2px solid #89511e;
+  outline-offset: 2px;
+}
+
+.qr {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+}
+
+.qr img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border: 1px solid #e7e3dc;
+  border-radius: 8px;
+}
