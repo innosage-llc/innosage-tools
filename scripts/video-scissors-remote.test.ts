@@ -101,7 +101,7 @@ test('adapter validates entire plan before mutation and strips all private metad
     const before = f.controller.getSnapshot();
     assert.equal((await f.adapter.execute({ ...f.cmd('bad'), clips: [{ start: 1, end: 2 }, { start: 2, end: 90 }] })).status, 'failed');
     assert.strictEqual(f.controller.getSnapshot(), before);
-    assert.deepEqual(Object.keys(f.adapter.metadata()).sort(), ['duration','generation','version','hasOutput','canUndo','latestOperationId','errorCode'].sort());
+    assert.deepEqual(Object.keys(f.adapter.metadata()).sort(), ['duration','generation','version','hasOutput','canUndo','latestOperationId','errorCode','audioMode'].sort());
     assert.doesNotMatch(JSON.stringify(f.adapter.metadata()), /private-name|blob:|fileName|path/);
     assert.equal((await f.adapter.execute(f.cmd('valid'))).status, 'completed');
     assert.equal(f.count(), 1);
@@ -512,4 +512,65 @@ test('Frame-only remote Cut/cover fail without render; extractframe retains ID, 
   assert.equal((await adapter.execute({ ...c, operationId: 'old-generation' })).status, 'stale');
   assert.equal(controller.createFrameDownload(), null);
   await adapter.dispose(); controller.dispose();
+});
+
+test('agent mute is additive, scoped, replay-safe, undoable and fenced on lease loss', async () => {
+  const f = await fixture();
+  const mute = (operationId: string, ranges: unknown) => ({
+    kind: 'mute', operationId, generation: f.adapter.metadata().generation, version: f.adapter.metadata().version, ranges,
+  });
+  for (const ranges of [[], null, true, 'none', [{ start: 4, end: 3 }], [{ start: 0, end: 1, path: 'no' }]]) {
+    assert.throws(() => parseRemoteCommand(mute('bad', ranges)));
+  }
+  assert.equal((await f.adapter.execute(mute('over', [{ start: 0, end: 31 }]))).status, 'failed');
+  const first = mute('ranges', [{ start: 0, end: 1.1 }]);
+  const pending = f.adapter.execute(first);
+  assert.equal(f.adapter.execute(first), pending);
+  assert.equal((await pending).status, 'completed');
+  assert.equal(f.count(), 1);
+  assert.equal((await f.adapter.execute({ ...first, operationId: 'stale' })).status, 'stale');
+  assert.equal((await f.adapter.execute(mute('more', [{ start: 1, end: 2 }]))).status, 'completed');
+  assert.deepEqual(f.controller.getSnapshot().mute, [{ start: 0, end: 2 }]);
+  assert.equal(f.adapter.metadata().audioMode, 'ranges');
+  assert.doesNotMatch(JSON.stringify(f.adapter.metadata()), /"start"|"end"|private-name/);
+  f.transport.canComplete = () => false;
+  assert.equal((await f.adapter.execute(mute('expired', 'all'))).status, 'cancelled');
+  assert.equal(f.adapter.metadata().audioMode, 'ranges');
+  f.controller.setMute('all');
+  assert.equal((await f.adapter.execute(mute('pending', 'all'))).status, 'failed');
+  assert.equal(f.adapter.metadata().audioMode, 'pending');
+  assert.equal((await f.adapter.localUndo('undo')).status, 'completed');
+  assert.deepEqual(f.controller.getSnapshot().mute, [{ start: 0, end: 1.1 }]);
+  await f.adapter.dispose(); f.controller.dispose();
+});
+
+test('HEVC MOV local mute and undo work without advertising or granting agent edits', async () => {
+  const native = {width:320, height:240, duration:6};
+  let renders=0;
+  const controller=new VideoScissorsController({renderer:{
+    inspect:async()=>({...native,framesPerSecond:24,videoCodec:'hevc',audioCodec:'aac',container:'quicktime'}),
+    inspectBrowser:async()=>native,
+    extractBrowserFrame:async()=>new Blob(['png'],{type:'image/png'}),
+    render:async()=>{renders++;return new Blob(['mp4'],{type:'video/mp4'});},
+  }});
+  const adapter=new VideoScissorsRemoteAdapter(controller,{
+    claim:async()=>null, report:async()=>{}, cancellation:async()=>false, revoke:async()=>{}, publish:async()=>{},
+  });
+  try {
+    await controller.selectSource(new File(['synthetic'],'iphone.mov'));
+    const command = (operationId: string) => {
+      const {generation,version} = adapter.metadata();
+      return {operationId,generation,version};
+    };
+    assert.equal(adapter.metadata().audioMode,undefined);
+    assert.equal((await adapter.execute({...command('remote-mute'),kind:'mute',ranges:'all'})).status,'failed');
+    assert.equal(renders,0);
+    assert(controller.setMute('all'));
+    assert.equal((await adapter.localCut('local-mute',[])).status,'completed');
+    assert.equal(renders,1);
+    assert.equal(adapter.metadata().audioMode,undefined);
+    assert.equal(adapter.metadata().canUndo,false);
+    assert.equal((await adapter.execute({...command('remote-undo'),kind:'undo',targetOperationId:'local-mute'})).status,'failed');
+    assert.equal((await adapter.localUndo('local-undo')).status,'completed');
+  } finally { await adapter.dispose(); controller.dispose(); }
 });

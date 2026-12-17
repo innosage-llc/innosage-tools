@@ -896,7 +896,7 @@ async function runLive(arm) {
         cdp.on('Browser.downloadWillBegin', onBegin);
         cdp.on('Browser.downloadProgress', onProgress);
       });
-      await appPage.getByRole('button', { name: 'Download cut MP4 video', exact: true }).click();
+      await appPage.getByRole('button', { name: 'Download MP4', exact: true }).click();
       const downloadedFilename = await downloadPromise;
       ensure(typeof downloadedFilename === 'string' && downloadedFilename.length > 0 &&
         !downloadedFilename.includes('/') && !downloadedFilename.includes('\\'), 'DOWNLOAD_FILENAME_INVALID');

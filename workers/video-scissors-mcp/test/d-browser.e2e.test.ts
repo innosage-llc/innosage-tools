@@ -11,7 +11,7 @@ import { unstable_dev } from 'wrangler';
 const fixture = '../../public/video-scissors/demo.mp4';
 const key = 'ab'.repeat(32);
 
-test('local D browser: Cut 1, Cut 2, Undo 2, reconnect with fresh consent, revoke', { timeout: 240_000 }, async () => {
+test('local D browser: cuts, undo, reconnect, MCP mute, revoke and local audio-only edits', { timeout: 240_000 }, async () => {
   const playwrightModule = process.env.VIDEO_SCISSORS_PLAYWRIGHT_MODULE || 'playwright';
   const { chromium } = await import(playwrightModule);
   const chromePath = process.env.VIDEO_SCISSORS_CHROME || [
@@ -148,7 +148,7 @@ test('local D browser: Cut 1, Cut 2, Undo 2, reconnect with fresh consent, revok
     };
     const download = async (name: string) => {
       const [item] = await Promise.all([
-        page.waitForEvent('download'), page.getByRole('button', { name: 'Download cut MP4 video', exact: true }).click(),
+        page.waitForEvent('download'), page.getByRole('button', { name: 'Download MP4', exact: true }).click(),
       ]);
       const path = join(scratch, name);
       await item.saveAs(path);
@@ -159,6 +159,19 @@ test('local D browser: Cut 1, Cut 2, Undo 2, reconnect with fresh consent, revok
       return { bytes, hash: await crypto.subtle.digest('SHA-256', bytes).then(hash => Buffer.from(hash).toString('hex')),
         duration: Number(probe.format.duration) };
     };
+    const pcm = (name: string) => {
+      const data = execFileSync('ffmpeg', ['-v', 'error', '-i', join(scratch, name),
+        '-map', '0:a:0', '-ac', '1', '-ar', '48000', '-f', 'f32le', 'pipe:1'], { maxBuffer: 24_000_000 });
+      return (start: number, end: number) => {
+        const from = Math.round(start * 48000), to = Math.round(end * 48000);
+        assert.ok(to > from && 4 * to <= data.length, 'PCM interval is available');
+        let sum = 0;
+        for (let i = from; i < to; i++) sum += data.readFloatLE(4 * i) ** 2;
+        return Math.sqrt(sum / (to - from));
+      };
+    };
+    const videoHash = (path: string) => execFileSync('ffmpeg', ['-v', 'error', '-i', path,
+      '-map', '0:V:0', '-c', 'copy', '-f', 'hash', '-'], { encoding: 'utf8' });
     const currentPlan = () => page.locator('input[aria-label^="Clip "]').evaluateAll(inputs => inputs.map(input => {
       const element = input as HTMLInputElement;
       return [element.getAttribute('aria-label'), element.valueAsNumber] as const;
@@ -264,12 +277,63 @@ test('local D browser: Cut 1, Cut 2, Undo 2, reconnect with fresh consent, revok
     assert.notEqual(projects[1].project, project1.project, 'reconnect creates a new project, not a resurrection');
     const reconnected = await rpc(token2, 'getproject');
     assert.deepEqual(reconnected.metadata, restored, 'fresh consent binds the currently restored local state');
+
+    const listed = await responseJson(await postJson('/mcp', {
+      jsonrpc: '2.0', id: 7, method: 'tools/list', params: {},
+    }, token2));
+    assert.ok(listed.result.tools.some((tool: { name: string }) => tool.name === 'mute'));
+    const partial = await rpc(token2, 'mute', { operationId: 'd-mute', generation: restored.generation,
+      version: restored.version, ranges: [{ start: 5.5, end: 6.8 }, { start: 6, end: 7 }, { start: 26, end: 27 }] });
+    assert.equal(partial.state, 'queued');
+    await waitForOperation(token2, 'd-mute');
+    const muted = await waitForProjectOperation(token2, 'd-mute');
+    assert.equal(muted.audioMode, 'ranges');
+    await waitForPreviewSeconds(11);
+    const mixed = await download('ranges.mp4');
+    assert.ok(Math.abs(mixed.duration - cut1File.duration) < 0.05);
+    const level = pcm('ranges.mp4');
+    assert.ok(level(0.6, 1.95) < 0.0001 && level(5.1, 5.9) < 0.0001, 'source ranges are muted across cut joins');
+    assert.ok(level(0.1, 0.43) > 0.01 && level(2.1, 3.9) > 0.01 && level(4.1, 4.9) > 0.01 &&
+      level(6.1, 10.9) > 0.01, 'sound outside the ranges remains audible');
+    const all = await rpc(token2, 'mute', { operationId: 'd-mute-all', generation: muted.generation,
+      version: muted.version, ranges: 'all' });
+    assert.equal(all.state, 'queued');
+    await waitForOperation(token2, 'd-mute-all');
+    const silent = await waitForProjectOperation(token2, 'd-mute-all');
+    assert.equal(silent.audioMode, 'all');
+    await download('silent.mp4');
+    assert.equal(pcm('silent.mp4')(0, 11), 0);
+    await rpc(token2, 'undo', { operationId: 'd-mute-undo', generation: silent.generation,
+      version: silent.version, targetOperationId: 'd-mute-all' });
+    await waitForOperation(token2, 'd-mute-undo');
+    assert.equal((await download('ranges-restored.mp4')).hash, mixed.hash);
+    assert.deepEqual(await currentPlan(), cut1Plan);
     await page.getByRole('button', { name: 'Disconnect', exact: true }).click();
     await page.getByText('Disconnected', { exact: true }).waitFor();
     const staleOwner2 = await postJson('/remote/sync', { auth: projects[1], metadata: restored });
     assert.deepEqual(await staleOwner2.json(), { ok: false, consented: false }, 'second revoke clears the new browser authority');
     const denied2 = await postJson('/mcp', { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'getproject', arguments: {} } }, token2);
     assert.equal((await responseJson(denied2)).result.isError, true, 'second revoke fences the new token too');
+
+    // Fresh source, no clip plan, no agent. Re-encoding the video is unnecessary.
+    await page.locator('input[type=file]').setInputFiles(fixture);
+    await page.getByRole('radio', { name: 'Mute ranges' }).check();
+    await page.getByLabel('Mute 1 start seconds').fill('1.123');
+    await page.getByLabel('Mute 1 end seconds').fill('2.789');
+    await page.getByRole('button', { name: 'Apply mute' }).click();
+    await page.getByText('Selected ranges muted. Preview or download your MP4.', { exact: true }).waitFor();
+    await waitForPreviewSeconds(fixtureDuration);
+    await download('full-length.mp4');
+    assert.equal(videoHash(join(scratch, 'full-length.mp4')), videoHash(fixture));
+    const localLevel = pcm('full-length.mp4');
+    assert.ok(localLevel(1.18, 2.73) < 0.0001 && localLevel(0.1, 1) > 0.01 && localLevel(2.85, 4) > 0.01);
+    await page.getByRole('radio', { name: 'Mute all' }).check();
+    assert.equal(await page.getByRole('button', { name: 'Download MP4' }).isDisabled(), true);
+    await page.getByRole('button', { name: 'Apply mute' }).click();
+    await page.getByText('All audio muted. Preview or download your MP4.', { exact: true }).waitFor();
+    await download('all.mp4');
+    assert.equal(videoHash(join(scratch, 'all.mp4')), videoHash(fixture));
+    assert.equal(pcm('all.mp4')(0, fixtureDuration - 0.05), 0);
 
     const localRequests = browserRequests.filter(request => request.origin === origin);
     assert.ok(browserRequests.every(request => request.origin === origin || request.origin === 'https://client.example'),
@@ -279,6 +343,8 @@ test('local D browser: Cut 1, Cut 2, Undo 2, reconnect with fresh consent, revok
     'media bytes and local paths never enter a request body');
     assert.ok(wakeSockets >= 1, 'D uses its local WebSocket wakeup path');
     console.log('local-d-browser-evidence', JSON.stringify({
+      mute: { retainedClipRms: level(0.1, 0.43), silencedClipRms: level(0.6, 1.95), muteUndoByteExact: true,
+        localVideoPacketHashIdentical: true, allAudioSilent: true },
       cutSeconds: [cut1File.duration, cut2File.duration], undo2ByteIdenticalToCut1: restoredFile.hash === cut1File.hash,
       undo2PlanIdenticalToCut1: JSON.stringify(restoredPlan) === JSON.stringify(cut1Plan),
       reconnectCreatedFreshProject: projects[0].project !== projects[1].project, bothTokensRevoked: true, localWakeSockets: wakeSockets,

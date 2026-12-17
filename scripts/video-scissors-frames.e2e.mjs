@@ -164,12 +164,14 @@ try {
   await page.goto(origin+'/tools/video-scissors');
   await page.locator('input[type=file]').setInputFiles({name:'synthetic.mp4',mimeType:'video/mp4',buffer:fixture});
   await page.getByRole('status').filter({hasText:'Video ready'}).waitFor();
+  await page.getByRole('button',{name:'Edit video track',exact:true}).click();
   await page.getByRole('button',{name:'Add clip segment',exact:true}).click();
   await page.getByRole('spinbutton',{name:'Clip 1 start time in seconds',exact:true}).fill('1');
   await page.getByRole('spinbutton',{name:'Clip 1 end time in seconds',exact:true}).fill('2');
   await page.getByRole('button',{name:'Cut video segments',exact:true}).click();
-  await page.getByRole('button',{name:'Download cut MP4 video',exact:true}).waitFor();
-  await page.waitForFunction(()=>!document.querySelector('button[aria-label="Download cut MP4 video"]').disabled);
+  await page.getByRole('button',{name:'Download MP4',exact:true}).waitFor();
+  await page.waitForFunction(()=>!document.querySelector('button[aria-label="Download MP4"]').disabled);
+  await page.getByText('Export PNG frame · optional',{exact:true}).click();
   await page.getByLabel('Original-source time (seconds)',{exact:true}).fill('0.101');
   await page.getByRole('button',{name:'Capture Current Frame',exact:true}).click();
   const image=page.getByRole('img',{name:/Extracted original-source frame/});await image.waitFor();
@@ -184,14 +186,16 @@ try {
   assert.equal(await image.count(),1);
   await page.locator('input[type=file]').setInputFiles({name:'second.mp4',mimeType:'video/mp4',buffer:fixture});
   await page.getByRole('status').filter({hasText:'Video ready'}).waitFor();assert.equal(await image.count(),0);
+  if (!(await page.getByRole('button',{name:'Download PNG',exact:true}).isVisible())) await page.getByText('Export PNG frame · optional',{exact:true}).click();
   assert.equal(await page.getByRole('button',{name:'Download PNG',exact:true}).isDisabled(),true);
   for(const [name,width,height] of [['hevc-aac-640x360.mp4',640,360],['hevc-silent-2160x3842.mp4',2160,3842]]) {
     await page.locator('input[type=file]').setInputFiles(resolve('.deploy/video-scissors-hevc',name));
     await page.getByRole('status').filter({hasText:'Frame-only'}).waitFor();
-    assert.equal(await page.getByText('Frame-only',{exact:true}).count(),1);
-    assert.equal(await page.getByRole('button',{name:'Cut video segments',exact:true}).isDisabled(),true);
-    assert.equal(await page.getByRole('button',{name:'Add clip segment',exact:true}).isDisabled(),true);
-    assert.equal(await page.getByRole('button',{name:'Download cut MP4 video',exact:true}).isDisabled(),true);
+    assert.equal(await page.getByText('Muting unavailable',{exact:true}).count(),1);
+    assert.equal(await page.getByRole('button',{name:'Cut video segments',exact:true}).count(),0);
+    assert.equal(await page.getByRole('button',{name:'Add clip segment',exact:true}).count(),0);
+    assert.equal(await page.getByRole('button',{name:'Download MP4',exact:true}).count(),0);
+    if (!(await page.getByRole('button',{name:'Capture Current Frame',exact:true}).isVisible())) await page.getByText('Export PNG frame · optional',{exact:true}).click();
     await page.getByLabel('Original-source time (seconds)',{exact:true}).fill('1');
     await page.getByRole('button',{name:'Capture Current Frame',exact:true}).click();
     await page.waitForFunction(width=>document.querySelector('img[alt^="Extracted original-source frame"]')?.naturalWidth===width,width);
@@ -201,8 +205,8 @@ try {
     assert.equal(png.readUInt32BE(16),width);assert.equal(png.readUInt32BE(20),height);
   }
   await page.locator('input[type=file]').setInputFiles({name:'corrupt.mp4',mimeType:'video/mp4',buffer:Buffer.from([0,0,0,20,102,116,121,112,105,115,111,109,0,0,0,0,105,115,111,109])});
-  await page.getByRole('alert').filter({hasText:'could not decode'}).waitFor();
-  assert.equal(await page.getByRole('button',{name:'Capture Current Frame',exact:true}).isDisabled(),true);
+  await page.getByRole('alert').filter({hasText:'cannot preview'}).waitFor();
+  assert.equal(await page.getByRole('button',{name:'Capture Current Frame',exact:true}).count(),0);
   assert.equal(await image.count(),0);
   result.native={fixtures:native,editorUpload:'PASS',pngDownload:'PASS',cutDisabled:'PASS',corruptRejected:'PASS'};
   assert.deepEqual(errors,[]);assert.ok(requests.every(r=>['GET','HEAD'].includes(r.method)));

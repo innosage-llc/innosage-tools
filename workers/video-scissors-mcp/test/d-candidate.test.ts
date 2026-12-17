@@ -251,7 +251,7 @@ test('D official OAuth/MCP uses one project SQLite DO, and command is claimed on
     const listText = await listed.text();
     assert.equal(listed.status, 200, listText);
     const listedData = JSON.parse(listText);
-    assert.deepEqual(listedData.result.tools.map((tool: { name: string }) => tool.name).sort(), ['cancel', 'cut', 'extractframe', 'getproject', 'status', 'undo']);
+    assert.deepEqual(listedData.result.tools.map((tool: { name: string }) => tool.name).sort(), ['cancel', 'cut', 'extractframe', 'getproject', 'mute', 'status', 'undo']);
     for (const tool of listedData.result.tools) assert.deepEqual(tool.securitySchemes, tool._meta?.securitySchemes, JSON.stringify(tool));
 
     const cut = await f.rpc(tokens.access_token, 'tools/call', { name: 'cut', arguments: {
@@ -644,5 +644,31 @@ test('D extractframe denies missing authorization and cannot outlive project lea
     await state.expireLeaseForTest(p.project, p.epoch);
     assert.equal(await state.admit(auth, { ...input, kind: 'extractframe' }), null);
     assert.equal(await state.cancellation(auth, input.operationId), true);
+  } finally { await f.mf.dispose(); }
+});
+
+test('D mute needs capable browser metadata and strictly bounded ranges, not local media', { timeout: 30_000 }, async () => {
+  const f = await world();
+  try {
+    const { p, auth, tokens } = await f.link(), state = await stateFor(f, p.project);
+    const input = { operationId: 'silence', generation: 1, version: 1, ranges: [{ start: 1, end: 3 }] };
+    const call = async (args: unknown) => rpcData(await f.rpc(tokens.access_token, 'tools/call', {
+      name: 'mute', arguments: args })) as Promise<{ result: { isError?: boolean; content: Array<{ text: string }> } }>;
+    const rejected = async (args: unknown) => assert.deepEqual(JSON.parse((await call(args)).result.content[0].text), { error: 'STALE_OR_REJECTED' });
+    await rejected(input); // older client
+    await state.sync(auth, { ...metadata, audioMode: 'pending' });
+    await rejected(input);
+    const supported = { ...metadata, audioMode: 'original' as const };
+    await state.sync(auth, supported);
+    for (const bad of [{ ...input, path: 'PRIVATE' }, { ...input, ranges: [] },
+      { ...input, ranges: [{ start: 1, end: 2, url: 'PRIVATE' }] }]) assert.equal((await call(bad)).result.isError, true);
+    await rejected({ ...input, ranges: [{ start: 0, end: 31 }] });
+    await rejected({ ...input, version: 4 });
+    assert.equal(JSON.parse((await call(input)).result.content[0].text).state, 'queued');
+    const claimed = await state.claim(auth, supported);
+    assert.equal(claimed?.kind, 'mute');
+    assert.equal(claimed?.operationId, input.operationId);
+    assert.ok(await state.report(auth, 'silence', 'completed', { ...supported, version: 3, audioMode: 'ranges' }));
+    assert.equal((await state.status(auth, 'silence'))?.state, 'completed');
   } finally { await f.mf.dispose(); }
 });

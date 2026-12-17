@@ -181,6 +181,9 @@ export class ProjectStateDO extends DurableObject<DEnv> {
       if (!project) return null;
       let currentMetadata: RemoteMetadata;
       try { currentMetadata = parseRemoteMetadata(JSON.parse(project.metadata)); } catch { return null; }
+      // A stale editor would not understand a mute command after claiming it.
+      if (command.kind === 'mute' && (!currentMetadata.audioMode || currentMetadata.audioMode === 'pending' ||
+        currentMetadata.duration <= 0 || (command.ranges !== 'all' && command.ranges.some(r => r.end > currentMetadata.duration)))) return null;
       if ((command.kind === 'extractframe' && command.timeSeconds >= currentMetadata.duration) || command.generation !== currentMetadata.generation || command.version !== currentMetadata.version ||
         (command.kind === 'undo' && (!currentMetadata.canUndo || command.targetOperationId !== currentMetadata.latestOperationId))) return null;
       const existing = this.row<CommandRow>('SELECT operation_id,payload_hash,payload,state,deadline,cancel_requested,result_metadata FROM commands WHERE operation_id=?', command.operationId);

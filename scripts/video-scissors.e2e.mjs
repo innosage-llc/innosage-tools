@@ -32,7 +32,7 @@ page.on('websocket', socket => {
     url.pathname.includes('/_next/webpack-hmr') });
 });
 const duration = () => page.locator('video').first().evaluate(video => video.duration);
-const download = page.getByRole('button', { name: 'Download cut MP4 video', exact: true });
+const download = page.getByRole('button', { name: 'Download MP4', exact: true });
 const cut = page.getByRole('button', { name: 'Cut video segments', exact: true });
 const undo = page.getByRole('button', { name: 'Undo cut and restore previous plan', exact: true });
 const start = index => page.getByRole('spinbutton', { name: `Clip ${index} start time in seconds`, exact: true });
@@ -131,9 +131,10 @@ try {
     'stream=codec_name:stream_disposition=attached_pic', '-of', 'json', withPicture]));
   assert.equal(pictureInfo.streams.filter(stream => stream.codec_name === 'mjpeg' && stream.disposition.attached_pic === 1).length, 1);
   await page.locator('input[type=file]').setInputFiles(withPicture); await waitForSource();
+  if (!(await page.getByRole('button', { name: 'Add clip segment', exact: true }).isVisible())) await page.getByRole('button',{name:'Edit video track',exact:true}).click();
   await page.getByRole('button', { name: 'Add clip segment', exact: true }).click();
   await start(1).fill('1'); await end(1).fill('3'); await cut.click();
-  await page.waitForFunction(() => !document.querySelector('button[aria-label="Download cut MP4 video"]').disabled &&
+  await page.waitForFunction(() => !document.querySelector('button[aria-label="Download MP4"]').disabled &&
     Math.abs(document.querySelector('video').duration - 2) < 0.15, null, { timeout: 180_000 });
   const pictureDownload = page.waitForEvent('download'); await download.click();
   const pictureCut = join(output, 'synthetic-picture-cut.mp4'); await (await pictureDownload).saveAs(pictureCut);
@@ -145,14 +146,16 @@ try {
   assert.equal(await download.isDisabled(), true);
   results.attachedPictureUndo = 'PASS';
   await page.locator('input[type=file]').setInputFiles(source); await waitForSource();
+  if (!(await page.getByRole('button', { name: 'Add clip segment', exact: true }).isVisible())) await page.getByRole('button',{name:'Edit video track',exact:true}).click();
   await page.getByRole('button', { name: 'Add clip segment', exact: true }).click();
   assert.ok(Math.abs(await duration() - 60) < 0.15);
   await start(1).fill('10'); await end(1).fill('25');
+  if (!(await page.getByRole('button', { name: 'Add clip segment', exact: true }).isVisible())) await page.getByRole('button',{name:'Edit video track',exact:true}).click();
   await page.getByRole('button', { name: 'Add clip segment', exact: true }).click();
   await start(2).fill('40'); await end(2).fill('50');
   const cutStarted = Date.now();
   await cut.click();
-  await page.waitForFunction(() => !document.querySelector('button[aria-label="Download cut MP4 video"]').disabled,
+  await page.waitForFunction(() => !document.querySelector('button[aria-label="Download MP4"]').disabled,
     null, { timeout: 180_000 });
   await page.waitForFunction(() => Math.abs(document.querySelector('video').duration - 25) < 0.15);
   const firstDownload = page.waitForEvent('download'); await download.click();
@@ -165,7 +168,7 @@ try {
   await start(1).fill('40'); await end(1).fill('45');
   await start(2).fill('10'); await end(2).fill('15');
   await cut.click();
-  await page.waitForFunction(() => !document.querySelector('button[aria-label="Download cut MP4 video"]').disabled &&
+  await page.waitForFunction(() => !document.querySelector('button[aria-label="Download MP4"]').disabled &&
     Math.abs(document.querySelector('video').duration - 10) < 0.15, null, { timeout: 180_000 });
   const reverseDownload = page.waitForEvent('download'); await download.click();
   const reverseFile = join(output, 'reverse-10s.mp4'); await (await reverseDownload).saveAs(reverseFile);
@@ -189,16 +192,17 @@ try {
   assert.ok(Math.abs(await duration() - 25) < 0.15);
   results.cancelPreservesPreview = 'PASS';
   await start(1).fill('10'); await end(1).fill('15'); await cut.click();
-  await page.waitForFunction(() => !document.querySelector('button[aria-label="Download cut MP4 video"]').disabled &&
+  await page.waitForFunction(() => !document.querySelector('button[aria-label="Download MP4"]').disabled &&
     Math.abs(document.querySelector('video').duration - 5) < 0.15, null, { timeout: 180_000 });
   results.cancelThenRetrySameSource = 'PASS';
   // Select again through a cleared input, as a user explicitly starting a fresh project.
   await page.locator('input[type=file]').setInputFiles([]);
   await page.locator('input[type=file]').setInputFiles(source);
   await waitForSource();
+  if (!(await page.getByRole('button', { name: 'Add clip segment', exact: true }).isVisible())) await page.getByRole('button',{name:'Edit video track',exact:true}).click();
   await page.getByRole('button', { name: 'Add clip segment', exact: true }).click();
   await start(1).fill('10'); await end(1).fill('15'); await cut.click();
-  await page.waitForFunction(() => !document.querySelector('button[aria-label="Download cut MP4 video"]').disabled &&
+  await page.waitForFunction(() => !document.querySelector('button[aria-label="Download MP4"]').disabled &&
     Math.abs(document.querySelector('video').duration - 5) < 0.15, null, { timeout: 180_000 });
   await undo.click();
   await page.waitForFunction(() => Math.abs(document.querySelector('video').duration - 60) < 0.15);
@@ -208,9 +212,10 @@ try {
   command('ffmpeg', ['-v', 'error', '-y', '-i', source, '-itsoffset', '2', '-i', source,
     '-map', '0:v:0', '-map', '1:a:0', '-c', 'copy', '-t', '60', offsetInput]);
   await page.locator('input[type=file]').setInputFiles(offsetInput); await waitForSource();
+  if (!(await page.getByRole('button', { name: 'Add clip segment', exact: true }).isVisible())) await page.getByRole('button',{name:'Edit video track',exact:true}).click();
   await page.getByRole('button', { name: 'Add clip segment', exact: true }).click();
   await start(1).fill('0'); await end(1).fill('10'); await cut.click();
-  await page.waitForFunction(() => !document.querySelector('button[aria-label="Download cut MP4 video"]').disabled &&
+  await page.waitForFunction(() => !document.querySelector('button[aria-label="Download MP4"]').disabled &&
     Math.abs(document.querySelector('video').duration - 10) < 0.15, null, { timeout: 180_000 });
   const delayedDownload = page.waitForEvent('download'); await download.click();
   const delayedFile = join(output, 'delayed-audio-cut.mp4'); await (await delayedDownload).saveAs(delayedFile);
