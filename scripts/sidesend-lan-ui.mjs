@@ -151,7 +151,7 @@ try {
       await item.getByText('此设备', {exact:false}).waitFor();
       assert.match(await item.innerText(), /此设备/);
       assert.doesNotMatch(await p.getByTestId('lan-host-'+other).innerText(), /此设备/);
-      const script = os === 'mac' ? 'sidesend-lan-mac-0.3.2.zip' : 'sidesend-host-0.3.2.cmd';
+      const script = os === 'mac' ? 'sidesend-lan-mac-0.3.3.zip' : 'sidesend-host-0.3.3.cmd';
       assert.equal(await item.getAttribute('href'), '/tools/'+script);
       if (simulated) assert.equal(hash(await readFile('out/'+script)), hash(await readFile('public/'+script)));
       else {

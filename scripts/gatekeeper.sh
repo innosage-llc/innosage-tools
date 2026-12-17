@@ -37,7 +37,7 @@ npm ci --prefix spikes/byos-remediation --ignore-scripts --no-audit --no-fund
 npm run test:byos-remediation
 echo "🧪 Checking the deployment and release contract..."
 npm run test:deploy
-node --test workers/sidesend/worker.test.mjs scripts/sidesend.test.mjs scripts/sidesend-lan.test.mjs scripts/sidesend-mdns.test.mjs scripts/sidesend-lan-launch.test.mjs scripts/sidesend-link-bridge.test.mjs
+node --test workers/sidesend/worker.test.mjs scripts/sidesend.test.mjs scripts/sidesend-lan.test.mjs scripts/sidesend-mdns.test.mjs scripts/sidesend-lan-launch.test.mjs scripts/sidesend-link-bridge.test.mjs scripts/sidesend-forward-room.test.mjs
 npm run test:recorder
 npm run test:visual-remix
 npm run test:visual-remix-canvas
@@ -73,6 +73,8 @@ npm run build
 # 4. SEO Contract
 echo "🔎 Verifying the exported /tools SEO contract..."
 npm run test:seo
+echo "🔎 Checking consented local-only SideSend forwarding in Chromium..."
+node scripts/sidesend-forward-ui.mjs
 echo "🔎 Checking shipped Tools privacy in a browser..."
 node scripts/verify-tools-privacy.mjs
 npm --prefix workers/video-scissors-mcp run test:assets

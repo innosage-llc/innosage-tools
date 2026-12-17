@@ -1,4 +1,5 @@
 import { direct, guestName, packet, roomLease, validId, type Link } from "@/lib/sidesend-rtc.mjs";
+import { LanForward } from "./guest-lan-forward";
 import type { GuestState } from "./guest-session";
 import type { LanInvitation, LanLinkTransport } from "./guest-join-link";
 
@@ -58,7 +59,7 @@ function iv(seq: number) {
   return bytes;
 }
 
-async function readJSON(path: "hello" | "session", request: RequestInit, signal: AbortSignal, max: number): Promise<Message> {
+async function readJSON(path: "hello" | "session" | "forward", request: RequestInit, signal: AbortSignal, max: number): Promise<Message> {
   check(origins.has(location.origin) && isSecureContext);
   const options: RequestInit & { targetAddressSpace: "local" } = {
     ...request, targetAddressSpace: "local", mode: "cors", cache: "no-store", credentials: "omit",
@@ -86,6 +87,12 @@ async function readJSON(path: "hello" | "session", request: RequestInit, signal:
 }
 
 class IncompatibleHost extends Error {}
+function helloValid(hello: Message) {
+  const keys = Object.keys(hello).sort().join(",");
+  return hello.v === 1 && hello.admission === "auto" &&
+    (keys === "admission,key,v" || (keys === "admission,forward,key,v" && hello.forward === "lan-only-v1"));
+}
+
 
 export async function findLanHost(signal: AbortSignal, permission: PermissionStatus | null): Promise<(publish: (state: GuestState) => void) => Session> {
   if (permission?.state === "denied") throw new Error(deniedNetwork);
@@ -96,7 +103,7 @@ export async function findLanHost(signal: AbortSignal, permission: PermissionSta
   try {
     check(typeof RTCPeerConnection === "function" && crypto.subtle);
     const hello = await readJSON("hello", { method: "GET" }, AbortSignal.any([signal, deadline]), 512);
-    if (hello.v !== 1 || hello.admission !== "auto" || Object.keys(hello).length !== 3) throw new IncompatibleHost();
+    if (!helloValid(hello)) throw new IncompatibleHost();
     const raw = point(hello.key);
     const host = await crypto.subtle.importKey("raw", raw, { name: "ECDH", namedCurve: "P-256" }, false, []);
     let used = false;
@@ -106,7 +113,7 @@ export async function findLanHost(signal: AbortSignal, permission: PermissionSta
       used = true;
       // This binds admission to the key from this click's discovery response.
       // It proves key consistency, not the identity of a device or person.
-      return connectLan(host, raw, publish);
+      return connectLan(host, raw, publish, hello.forward === "lan-only-v1");
     };
   } catch (error) {
     if (error instanceof IncompatibleHost) {
@@ -141,7 +148,7 @@ export async function findLanHostFromLink(
     throw new LanInvitationError(linkUnavailable);
   }
   if (guard.aborted || Date.now() >= link.invitation.until) throw new LanInvitationError(invalidInvitation);
-  if (hello.v !== 1 || hello.admission !== "auto" || Object.keys(hello).length !== 3 || hello.key !== link.invitation.key) {
+  if (!helloValid(hello) || hello.key !== link.invitation.key) {
     throw new LanInvitationError(keyChanged);
   }
   let raw: Uint8Array<ArrayBuffer>;
@@ -157,7 +164,7 @@ export async function findLanHostFromLink(
     if (used || signal.aborted || Date.now() >= link.invitation.until) throw new LanInvitationError(invalidInvitation);
     if (permissionState() === "denied") throw new LanInvitationError(deniedNetwork);
     used = true;
-    return connectLan(host, raw, publish, { request: link.request, close: link.close, token: link.invitation.token, until: link.invitation.until });
+    return connectLan(host, raw, publish, hello.forward === "lan-only-v1", { request: link.request, close: link.close, token: link.invitation.token, until: link.invitation.until });
   };
 }
 
@@ -209,10 +216,12 @@ async function encrypted(host: CryptoKey, hostRaw: Uint8Array, signal: AbortSign
   };
 }
 
-function connectLan(host: CryptoKey, raw: Uint8Array, publish: (state: GuestState) => void, admission?: LinkAdmission): Session {
+function connectLan(host: CryptoKey, raw: Uint8Array, publish: (state: GuestState) => void, canForward: boolean, admission?: LinkAdmission): Session {
   const stop = new AbortController();
   const peers = new Map<string, PeerLink>();
-  const queue: Message[] = [];
+  const failedPairs = new Map<string, string>();
+  type Job = { message: Message; resolve?: (message: Message) => void; reject?: (reason: Error) => void };
+  const queue: Job[] = [];
   const lease = roomLease(() => end(expired));
   const room = "本地房间";
   let state: GuestState = { phase: "pending", self: "", room, peers: [], notice: "" };
@@ -227,7 +236,35 @@ function connectLan(host: CryptoKey, raw: Uint8Array, publish: (state: GuestStat
   let inviteTimer: ReturnType<typeof setTimeout> | undefined;
   let busy = false;
   let ended = false;
+  let leaving = false;
   const update = (change: Partial<GuestState>) => publish(state = { ...state, ...change });
+
+  const forward = canForward ? new LanForward(
+    message => new Promise<Message>((resolve, reject) => {
+      if (ended || !lease.live() || queue.length >= 16) return reject(new Error(protocolError));
+      queue.push({ message, resolve, reject });
+      schedule(0);
+    }),
+    (payload, signal) => {
+      const guard = AbortSignal.any([signal, stop.signal, AbortSignal.timeout(5500)]);
+      const body = JSON.stringify(payload);
+      check(lease.live() && body.length <= 140_000);
+      return linkRequest
+        ? linkRequest("forward", body, guard, 140_000)
+        : readJSON("forward", { method: "POST", headers: { "Content-Type": "application/json" }, body }, guard, 140_000);
+    },
+    lease.live,
+    () => { if (!ended) update({}); },
+  ) : undefined;
+  state.forward = forward;
+
+  function finishTransport() { stop.abort(); closeLink?.(); }
+  function finishLeave() {
+    if (!leaving) return;
+    leaving = false;
+    if (exchange && self) void exchange({ t: "leave" }, true).catch(() => {}).finally(finishTransport);
+    else finishTransport();
+  }
 
   function end(notice: string, leave = false) {
     if (ended) return;
@@ -236,23 +273,36 @@ function connectLan(host: CryptoKey, raw: Uint8Array, publish: (state: GuestStat
     clearTimeout(inviteTimer);
     lease.dispose();
     inviteToken = undefined;
-    if (!closeLink && leave && exchange && self && !busy) {
-      void exchange({ t: "leave" }, true).catch(() => {}).finally(() => stop.abort());
-    } else stop.abort();
-    closeLink?.();
+    forward?.dispose();
     for (const { link } of peers.values()) link.close();
     peers.clear();
-    queue.length = 0;
-    update({ phase: "closed", peers: [], self: "", room: "", notice });
+    failedPairs.clear();
+    for (const job of queue.splice(0)) job.reject?.(new Error(protocolError));
+    if (leave && exchange && self) {
+      leaving = true;
+      if (!busy) finishLeave();
+    } else finishTransport();
+    update({ phase: "closed", peers: [], self: "", room: "", notice, forward: undefined });
   }
 
   function remove(id: string, failed = false) {
+    if (ended) return;
     const peer = peers.get(id);
-    if (!peer || ended) return;
+    if (!failed) {
+      failedPairs.delete(id);
+      forward?.drop(id);
+    }
+    if (!peer) return;
     peers.delete(id);
     peer.link.close();
     update({ peers: state.peers.filter(p => p.id !== id), notice: failed
-      ? guestName(id) + " 未能保持局域网直连（D4）。请让对方检查网络权限后重试。" : "" });
+      ? guestName(id) + (forward
+        ? " 未能建立或保持局域网直连（D4）。双方均无法直连时，可选择局域网房主中转。"
+        : " 未能保持局域网直连（D4）。请让对方检查网络权限后重试。") : "" });
+    if (failed && forward && failedPairs.size < 7) {
+      failedPairs.set(id, peer.key);
+      signal({ t: "fwd-enable", id, key: peer.key });
+    }
   }
 
   function schedule(delay = 800) {
@@ -263,7 +313,7 @@ function connectLan(host: CryptoKey, raw: Uint8Array, publish: (state: GuestStat
   function signal(message: Message) {
     if (ended || !lease.live()) return;
     if (queue.length >= 16) return end(protocolError);
-    queue.push(message);
+    queue.push({ message });
     schedule(0);
   }
 
@@ -274,6 +324,14 @@ function connectLan(host: CryptoKey, raw: Uint8Array, publish: (state: GuestStat
     if (t === "approved") {
       check(state.phase === "pending");
       return update({ phase: "joined" });
+    }
+    if (forward && t === "fwd-ready") {
+      check(state.phase === "joined" && validId(id) && id !== self && validId(key) && failedPairs.get(id) === key);
+      return forward.ready(id, key);
+    }
+    if (forward && (t === "fwd-offer" || t === "fwd-send" || t === "fwd-result")) {
+      check(state.phase === "joined");
+      return forward.event(payload);
     }
     check(state.phase === "joined" && validId(id) && id !== self);
     if (t === "left") return remove(id);
@@ -307,16 +365,23 @@ function connectLan(host: CryptoKey, raw: Uint8Array, publish: (state: GuestStat
   async function pump() {
     if (ended || !lease.live() || !exchange || busy) return;
     busy = true;
+    const job = queue.shift();
     try {
-      const reply = await exchange(queue.shift() ?? { t: "poll" });
-      if (ended || !lease.live()) return;
+      const reply = await exchange(job?.message ?? { t: "poll" });
+      if (ended || !lease.live()) { job?.reject?.(new Error(protocolError)); return; }
       lease.pong();
-      dispatch(reply);
-    } catch {
+      if (reply.t === "end") {
+        job?.reject?.(new Error(endNotice));
+        end(endNotice);
+      } else if (job?.resolve) job.resolve(reply);
+      else dispatch(reply);
+    } catch (error) {
+      job?.reject?.(error instanceof Error ? error : new Error(protocolError));
       end(protocolError);
     } finally {
       busy = false;
-      schedule(queue.length ? 0 : 800);
+      if (leaving) finishLeave();
+      else schedule(queue.length ? 0 : 800);
     }
   }
 
@@ -341,7 +406,8 @@ function connectLan(host: CryptoKey, raw: Uint8Array, publish: (state: GuestStat
       end(protocolError);
     } finally {
       busy = false;
-      schedule(0);
+      if (leaving) finishLeave();
+      else schedule(0);
     }
   }
 

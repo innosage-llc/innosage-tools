@@ -1,3 +1,4 @@
+import type { LanForward } from "./guest-lan-forward";
 import { direct, guestName, packet, roomLease, signaling, validId, type Link } from "@/lib/sidesend-rtc.mjs";
 
 export type DiscoveryStage = "connecting" | "waiting" | "checking";
@@ -8,6 +9,7 @@ export type GuestState = {
   room: string;
   peers: { id: string; name: string; channel: RTCDataChannel; live: () => boolean }[];
   notice: string;
+  forward?: LanForward;
   discovery?: DiscoveryStage;
   family?: "IPv4" | "IPv6";
 };

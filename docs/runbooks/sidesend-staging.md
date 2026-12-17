@@ -165,3 +165,31 @@ Never use browser flags, a broad CSP, a WAN route or automatic receive. The
 room does not establish a person's identity. Android room admission and physical
 guest-to-guest transfer are separate gates; do not infer either from a successful
 GET or browser fixture. iPhone Safari and Windows Explorer are unverified.
+
+## v0.3.3 explicit LAN host-forwarding option
+
+A failed direct connection does not start a transfer. If both available room
+guests have failed their direct route, choose **使用房主中转** and select a
+single file, up to 64 MiB. The recipient sees the sender's temporary device
+code and file size only, then chooses **接受中转文件** or **拒绝**. No
+file name, hash, or payload goes to the peer before acceptance. Verify the
+device code in person; it does not authenticate physical identity.
+
+The legacy direct WebRTC route and LAN proof are unchanged. The alternative
+forwards pairwise encrypted chunks on one fixed endpoint of the same trusted
+local room helper, with an original Origin/Host/source binding and per-role
+HMAC envelope. Host memory holds at most one encrypted 96 KiB frame per transfer
+and no disk copy. The helper can see metadata such as byte sizes and timing.
+It brokers unauthenticated peer keys, so this is a trusted-helper pilot, not a
+claim of protection from a malicious helper. A recipient's browser uses bounded
+temporary storage and exposes Save only after the full SHA-256 and current-room
+completion acknowledgement. If the helper or either guest goes offline, cancel
+or expires, incomplete data is discarded and does not resume; ask them to
+keep both tabs and the Mac/Windows helper open. Old host scripts retain direct
+mode, but do not advertise forwarding. There is no cloud, TURN, or WAN fallback.
+
+Acceptance: exercise a reject and confirm zero requests carrying payload, then
+accept a new synthetic multi-chunk file on an actual Android/Mac room and compare
+the receiving byte count and SHA. Do not mistake loopback fixture assertions for
+ordinary physical LAN verification, or claim Windows/Safari native behavior
+from Chromium presentation tests.

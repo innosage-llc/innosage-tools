@@ -15,7 +15,7 @@ if (!stdin.isTTY) {
   process.exit(1);
 }
 
-console.log('SideSend · 桌边传 LAN 房主 v0.3.2（测试）');
+console.log('SideSend · 桌边传 LAN 房主 v0.3.3（测试）');
 const link = pickLanLink(networkInterfaces(), process.platform);
 if (link.issue) {
   console.error(link.issue === 'ambiguous' ? '发现多个可用网络接口，未自动开房。请用只有一个局域网接口的房主电脑。'
@@ -23,7 +23,7 @@ if (link.issue) {
   process.exit(1);
 }
 const life = 30 * 60 * 1000;
-const room = createRoom({ sameSubnet: link.sameSubnet, validateSdp: validSdp, life, inviteAddress: link.address });
+const room = createRoom({ sameSubnet: link.sameSubnet, validateSdp: validSdp, life, inviteAddress: link.address, forward: true });
 let stop;
 let deadline;
 let tick;
@@ -47,7 +47,8 @@ try {
   if (ending) { room.server.close(); process.exit(1); }
   console.log('房间已开。把窗口保持打开，最长 30 分钟。仅在可信网络使用，房间不会验证访客身份。');
   console.log('同一可信网络的设备可打开桌边传并点击「加入本地房间」加入。不需要房主操作。');
-  console.log('脚本不收发文件。按 Ctrl+C 或关闭窗口关房。');
+  console.log('文件默认直传。双方直连失败时，网页可选择由本机临时转发加密内容；不写磁盘、不上传云端。');
+  console.log('按 Ctrl+C 或关闭窗口关房并停止中转。');
   let lastInvitationUntil;
   function reportInvitation() {
     const current = room.invitation();

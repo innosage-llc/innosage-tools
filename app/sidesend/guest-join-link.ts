@@ -1,7 +1,8 @@
 export type LanInvitation = { ip: string; key: string; token: string; until: number };
-export type LanLinkTransport = (path: "hello" | "session", body: string | undefined, signal: AbortSignal, max: number) => Promise<Record<string, unknown>>;
+export type LanLinkTransport = (path: "hello" | "session" | "forward", body: string | undefined, signal: AbortSignal, max: number) => Promise<Record<string, unknown>>;
 const originList = new Set(["https://staging.innosage-tools.pages.dev", "https://tools-staging.innosage.co"]);
 const bridge = "/tools/sidesend-link/";
+const bridgeScript = bridge + "bridge-sw.js?v=forward-1";
 const framePattern = /^\/tools\/sidesend-link\/[a-f0-9]{32}\.html$/;
 const fail = "这个邀请链接无法建立本地连接。请确认房间与链接未过期、双方在同一个可信 Wi‑Fi，并回应本站的浏览器本地网络权限提示。不会改用云端。";
 
@@ -33,7 +34,10 @@ function deadline<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
 }
 
 async function activeWorker(registration: ServiceWorkerRegistration, signal: AbortSignal) {
-  if (registration.active?.state === "activated") return registration.active;
+  const scriptURL = new URL(bridgeScript, location.origin).href;
+  const current = () => registration.active?.state === "activated" && registration.active.scriptURL === scriptURL ? registration.active : null;
+  const ready = current();
+  if (ready) return ready;
   const action = new Promise<ServiceWorker>((resolve,reject)=>{
     let timer: ReturnType<typeof setTimeout>;
     const stop = () => {
@@ -43,9 +47,10 @@ async function activeWorker(registration: ServiceWorkerRegistration, signal: Abo
     };
     const next = () => {
       if (signal.aborted) return stop();
-      if (registration.active?.state === "activated") {
+      const ready = current();
+      if (ready) {
         signal.removeEventListener("abort",stop);
-        return resolve(registration.active);
+        return resolve(ready);
       }
       timer = setTimeout(next,50);
     };
@@ -59,7 +64,7 @@ export async function openLanLinkTransport(invitation: LanInvitation, outer: Abo
   if (!isSecureContext || !originList.has(location.origin) || !("serviceWorker" in navigator) || !privateV4(invitation.ip) ||
       !["/tools/sidesend","/tools/sidesend/"].includes(location.pathname) || location.search || invitation.until <= Date.now()) throw new Error(fail);
   const handshake = AbortSignal.any([outer,AbortSignal.timeout(9_000)]);
-  const worker = await activeWorker(await deadline(navigator.serviceWorker.register(bridge+"bridge-sw.js",{scope:bridge,updateViaCache:"none"}),handshake),handshake);
+  const worker = await activeWorker(await deadline(navigator.serviceWorker.register(bridgeScript,{scope:bridge,updateViaCache:"none"}),handshake),handshake);
   const ask = new MessageChannel();
   let path: string;
   try {
@@ -78,12 +83,12 @@ export async function openLanLinkTransport(invitation: LanInvitation, outer: Abo
   const channel = new MessageChannel();
   let closed = false;
   let seq = 0;
-  let pending: ((data: unknown) => void) | null = null;
-  let cancel: (() => void) | null = null;
+  type Waiting = { receive: (value: unknown) => void; abort: () => void; forward: boolean };
+  const pending = new Map<number, Waiting>();
   function close() {
     if (closed) return;
     closed = true;
-    cancel?.();
+    for (const item of pending.values()) item.abort();
     channel.port1.close();
     iframe.remove();
     outer.removeEventListener("abort",close);
@@ -92,7 +97,7 @@ export async function openLanLinkTransport(invitation: LanInvitation, outer: Abo
     await deadline(new Promise<void>((resolve,reject)=>{
       channel.port1.onmessage = e => {
         const msg = e.data;
-        if (pending) pending(msg);
+        if (Number.isSafeInteger(msg?.id)) pending.get(msg.id)?.receive(msg);
         else if (msg?.t === "ready") resolve();
       };
       iframe.addEventListener("load",()=>{
@@ -106,20 +111,21 @@ export async function openLanLinkTransport(invitation: LanInvitation, outer: Abo
     outer.addEventListener("abort",close,{once:true});
   } catch(e) { close(); throw e; }
   const request: LanLinkTransport = async (kind, body, signal, max) => new Promise((resolve,reject)=>{
-    if (closed || pending || signal.aborted || max > 12_000 || max < 1) return reject(new Error(fail));
+    const forward = kind === "forward";
+    const limit = forward ? 140_000 : 12_000;
+    if (closed || signal.aborted || max > limit || max < 1 || (body && body.length > limit) ||
+        [...pending.values()].filter(item => item.forward === forward).length >= (forward ? 4 : 1)) return reject(new Error(fail));
     const id = ++seq;
     function done() {
       signal.removeEventListener("abort",abort);
-      pending = null;
-      cancel = null;
+      pending.delete(id);
     }
     function abort() {
-      channel.port1.postMessage({t:"cancel",id});
+      try { channel.port1.postMessage({t:"cancel",id}); } catch {}
       done();
       reject(new Error(fail));
     }
-    cancel = abort;
-    pending = value => {
+    function receive(value: unknown) {
       if (!value || typeof value !== "object" || !("id" in value) || value.id !== id) return;
       done();
       try {
@@ -129,7 +135,8 @@ export async function openLanLinkTransport(invitation: LanInvitation, outer: Abo
         if (!result || typeof result !== "object" || Array.isArray(result)) throw new Error(fail);
         resolve(result);
       } catch { reject(new Error(fail)); }
-    };
+    }
+    pending.set(id,{receive,abort,forward});
     signal.addEventListener("abort",abort,{once:true});
     try { channel.port1.postMessage({t:"request",id,path:kind,body}); }
     catch { done(); reject(new Error(fail)); }
