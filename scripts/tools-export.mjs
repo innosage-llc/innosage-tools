@@ -3,6 +3,10 @@ import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+const sideSendVersion = JSON.parse(readFileSync(new URL('../extensions/sidesend-host/manifest.json', import.meta.url), 'utf8')).version;
+if (!/^\d+\.\d+\.\d+$/.test(sideSendVersion)) throw new Error('Invalid SideSend host version');
+export const sideSendBundle = 'sidesend-host-' + sideSendVersion + '.zip';
+
 export const toolDocuments = [
   'index', 'audio-splitter', 'image-joiner', 'lan-share', 'markdown-to-pdf', 'meeting-fixer', 'qrcode',
   'recorder', 'sidesend', 'source', 'svg-to-image', 'url-to-qrcode', 'video-scissors', 'video-to-gif', 'visual-remix',
@@ -54,8 +58,11 @@ export function applyExportPolicy(directory) {
 export function makeAssetManifest(directory, release) {
   const files = {};
   for (const entry of readdirSync(directory, { recursive: true }).sort()) {
+    if (/^sidesend-host-\d+\.\d+\.\d+\.zip$/.test(entry) && entry !== sideSendBundle) {
+      throw new Error('Unexpected stale SideSend package in export: ' + entry);
+    }
     const isDocument = toolDocuments.some(document => entry === `${document}.html`);
-    const isAsset = entry === 'sidesend-host-0.1.0.zip' || /^(?:_next\/static|video-scissors\/ffmpeg)\/.+\.(?:js|css|woff2?|wasm(?:\.gz)?)$/.test(entry);
+    const isAsset = entry === sideSendBundle || /^(?:_next\/static|video-scissors\/ffmpeg)\/.+\.(?:js|css|woff2?|wasm(?:\.gz)?)$/.test(entry);
     if (!isDocument && !isAsset) continue;
     const path = isDocument ? (entry === 'index.html' ? '/tools/' : `/tools/${entry.slice(0, -5)}`) : `/tools/${entry}`;
     files[path] = sha256(readFileSync(join(directory, entry)));

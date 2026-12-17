@@ -7,7 +7,7 @@ import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, re
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { annotatedTag, createReleasePublisher } from './deploy-github-release.mjs';
-import { makeAssetManifest, sha256 } from './tools-export.mjs';
+import { makeAssetManifest, sha256, sideSendBundle } from './tools-export.mjs';
 
 export const PROJECT = 'innosage-tools';
 export const TARGETS = Object.freeze({
@@ -139,7 +139,7 @@ export async function verifyRelease(origin, identity, request = fetch) {
     }
     const checks = [];
     for (const [path, digest] of Object.entries(attested.files)) {
-      const asset = path === '/tools/sidesend-host-0.1.0.zip' || /^\/tools\/(?:_next\/static|video-scissors\/ffmpeg)\/[\w./-]+$/.test(path);
+      const asset = path === '/tools/' + sideSendBundle || /^\/tools\/(?:_next\/static|video-scissors\/ffmpeg)\/[\w./-]+$/.test(path);
       const document = /^\/tools\/[a-z0-9-]*$/.test(path);
       if ((!asset && !document) || path.split('/').includes('..') || !/^[a-f0-9]{64}$/.test(digest)) {
         throw new Error('Asset manifest contains an invalid entry.');

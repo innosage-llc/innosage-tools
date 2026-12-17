@@ -1,6 +1,7 @@
 // node scripts/sidesend.e2e.mjs <full SideSend URL>
 // SIDESEND_LOCAL=1 redirects only discovery to the local Worker adapter.
 // SIDESEND_TEST_ICE=1 is an optional headless, synthetic-device diagnostic.
+// SIDESEND_DIAG=unreachable|no-match|rejected-route exercises local fixtures only.
 // Never request microphone/camera access and never print SDP, IPs or messages.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -15,6 +16,12 @@ const hostOrigin = "chrome-extension://ndkhhlnhjffloipdggeflbemeeibamem";
 const discovery = "wss://innosage-sidesend-staging.innosage-draft.workers.dev/v1/";
 const local = process.env.SIDESEND_LOCAL === "1";
 const diagnostic = process.env.SIDESEND_TEST_ICE === "1";
+const scenario = process.env.SIDESEND_DIAG ?? "";
+if (scenario && (!local || !["unreachable", "no-match", "rejected-route"].includes(scenario))) {
+  throw new Error("Diagnostics must run against a local fixture");
+}
+const packaged = JSON.parse(await readFile("extensions/sidesend-host/manifest.json", "utf8")).version;
+const zip = "sidesend-host-" + packaged + ".zip";
 const mode = (local ? "local" : "staging") + (diagnostic ? "-synthetic" : "-default");
 const browser = { channel: "chromium", headless: true, args: diagnostic
   ? ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] : [] };
@@ -58,6 +65,7 @@ async function instrument(context, role) {
   if (local) {
     await context.routeWebSocket(discovery + "*", route => {
       if (route.url() !== discovery + role) return route.close({ code: 4000 });
+      if (scenario === "unreachable" && role === "guest") return route.close({ code: 4000 });
       const origin = role === "host" ? hostOrigin : "https://staging.innosage-tools.pages.dev";
       const upstream = new WebSocket("ws://127.0.0.1:8799/v1/" + role, { origin, handshakeTimeout: 5000 });
       bridges.add(upstream);
@@ -81,7 +89,7 @@ async function instrument(context, role) {
       });
     });
   }
-  await context.addInitScript(isGuest => {
+  await context.addInitScript(({ isGuest, rejected }) => {
     const counts = { offers: 0, binary: 0, bytes: 0, checksums: 0, unapproved: 0, iceServers: 0, hostFileFrames: 0 };
     const connections = [];
     window.__ss = { counts, connections };
@@ -97,6 +105,12 @@ async function instrument(context, role) {
         connections.push(this);
         counts.iceServers += this.getConfiguration().iceServers.length;
         this.addEventListener("datachannel", event => watch(event.channel));
+      }
+      async getStats(...args) {
+        const stats = await super.getStats(...args);
+        if (isGuest && rejected) return new Map([...stats].map(([key, value]) => [key,
+          value.type === "local-candidate" ? { ...value, networkType: "vpn" } : value]));
+        return stats;
       }
       createDataChannel(...args) {
         const channel = super.createDataChannel(...args);
@@ -141,7 +155,7 @@ async function instrument(context, role) {
       }
       return nativeSend.call(this, data);
     };
-  }, role === "guest");
+  }, { isGuest: role === "guest", rejected: scenario === "rejected-route" });
 }
 
 async function openPage(context, url) {
@@ -164,9 +178,9 @@ async function install(guest, origin) {
   const [archive] = await Promise.all([
     guest.waitForEvent("download"), control(guest, "host-download").click(),
   ]);
-  proof(archive.url() === origin + "/tools/sidesend-host-0.1.0.zip", "unexpected-archive-url");
+  proof(archive.url() === origin + "/tools/" + zip, "unexpected-archive-url");
   const path = await archive.path();
-  const reviewed = hash(await readFile("public/sidesend-host-0.1.0.zip"));
+  const reviewed = hash(await readFile("public/" + zip));
   proof(hash(await readFile(path)) === reviewed, "archive-digest-mismatch");
   const names = execFileSync("unzip", ["-Z1", path], { encoding: "utf8" }).trim().split("\n");
   proof(names.every(name => /^[\w./-]+$/.test(name) && !name.startsWith("/") && !name.split("/").includes("..")), "unsafe-archive-path");
@@ -176,8 +190,8 @@ async function install(guest, origin) {
   execFileSync("unzip", ["-q", path, "-d", root]);
   const extension = join(root, dirname(manifests[0]));
   const manifest = JSON.parse(await readFile(join(extension, "manifest.json"), "utf8"));
-  proof(manifest.version === "0.1.0" && manifest.manifest_version === 3, "wrong-manifest");
-  console.log("ZIP v0.1.0 SHA256", hash(await readFile(path)));
+  proof(manifest.version === packaged && manifest.manifest_version === 3, "wrong-manifest");
+  console.log("ZIP v" + packaged + " SHA256", hash(await readFile(path)));
   hostContext = await chromium.launchPersistentContext(join(scratch, "profile"), {
     ...browser, args: [...browser.args, "--disable-extensions-except=" + extension, "--load-extension=" + extension],
   });
@@ -255,7 +269,32 @@ async function run() {
   step = "create room";
   await control(host, "create").click();
   await control(host, "close").waitFor();
-
+  if (scenario) {
+    step = "diagnose " + scenario;
+    await control(a, "discover").click();
+    if (scenario === "no-match") {
+      await a.locator('[data-stage="waiting"]').waitFor();
+      assert.match(await control(a, "discovery-family").innerText(), /IPv6/);
+      a.setDefaultTimeout(70_000);
+    }
+    await phase(a, "closed");
+    const code = scenario === "unreachable" ? "D1" : scenario === "no-match" ? "D2" : "D5";
+    assert.match(await control(a, "sidesend-notice").innerText(), new RegExp("\\b" + code + "\\b"));
+    assert.equal(await control(a, "room").count(), 0);
+    assert.equal(await control(a, "join").count(), 0);
+    assert.equal(await control(a, "peer").count(), 0);
+    await host.locator("summary").click();
+    assert.match(await control(host, "host-diagnostic").innerText(), /IPv4/);
+    await host.waitForFunction(failed => Number(document.querySelector('[data-testid="host-diagnostic"]').dataset.failed) === failed,
+      scenario === "rejected-route" ? 1 : 0);
+    assert.equal(await control(host, "host-diagnostic").getAttribute("data-matched"), scenario === "rejected-route" ? "1" : "0");
+    await shot(a, scenario);
+    await shot(host, scenario + "-host");
+    await control(host, "close").click();
+    for (const value of Object.values(evidence)) assert.equal(value, 0);
+    console.log("PASS diagnostic", code, "room identity, membership and file data withheld");
+    return;
+  }
   await admission(host, a, false);
   console.log("PASS denied admission and no file controls");
   const first = await admission(host, a, true);

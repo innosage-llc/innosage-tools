@@ -22,6 +22,8 @@ function start() {
   const ws = new WebSocket(signaling + 'host');
   const guests = new Map();
   const introductions = new Map();
+  const counts = { matched: 0, verified: 0, failed: 0 };
+  let family = '';
   const lease = roomLease(() => finish('房间或连接已到期，请重新开房。'));
   create.disabled = true;
   el('status').textContent = '正在连接匹配服务…';
@@ -57,7 +59,12 @@ function start() {
     el('status').textContent = reason;
   }
 
+  function count(key) { counts[key] = Math.min(999, counts[key] + 1); }
+
   function render() {
+    const diagnostic = el('diagnostic');
+    Object.assign(diagnostic.dataset, counts);
+    diagnostic.textContent = (family ? '匹配连接：' + family + '。' : '') + '已匹配 ' + counts.matched + ' 次；已通过直连 ' + counts.verified + ' 次；未通过直连 ' + counts.failed + ' 次。';
     requests.replaceChildren();
     members.replaceChildren();
     for (const peer of guests.values()) {
@@ -89,6 +96,7 @@ function start() {
   function drop(id, kick = true) {
     const peer = guests.get(id);
     if (!peer) return;
+    if (!peer.channel) count('failed');
     guests.delete(id);
     if (kick && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: 'kick', id }));
     peer.link.close();
@@ -143,13 +151,25 @@ function start() {
 
   function invite(id) {
     const peer = { id, stage: 'candidate' };
-    const link = direct(id, true, channel => {
-      peer.channel = channel;
-      channel.onmessage = event => handle(peer, event.data);
-      send(peer, { t: 'room', room });
-    }, () => drop(id));
+    count('matched');
+    let link;
+    try {
+      link = direct(id, true, channel => {
+        peer.channel = channel;
+        count('verified');
+        render();
+        channel.onmessage = event => handle(peer, event.data);
+        send(peer, { t: 'room', room });
+      }, () => drop(id));
+    } catch {
+      count('failed');
+      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: 'kick', id }));
+      render();
+      return;
+    }
     peer.link = link;
     guests.set(id, peer);
+    render();
     void link.signal().then(sdp => {
       if (guests.has(id) && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: 'offer', id, sdp }));
     }).catch(() => drop(id));
@@ -164,6 +184,7 @@ function start() {
     if (msg?.t === 'pong') return lease.pong();
     if (msg?.t === 'ready') {
       if (!lease.bind(msg.until)) return;
+      family = msg.family === 'IPv4' || msg.family === 'IPv6' ? msg.family : '';
       el('title').textContent = '房间 ' + room.slice(0, 6).toUpperCase();
       create.hidden = true;
       closeRoom.hidden = el('active').hidden = false;

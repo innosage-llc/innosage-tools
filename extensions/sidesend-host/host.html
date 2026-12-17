@@ -23,7 +23,12 @@
       <div id="requests" aria-live="polite"></div>
       <h2>已加入的设备</h2>
       <div id="members"></div>
-      <p><a href="https://tools-staging.innosage.co/tools/sidesend" target="_blank" rel="noopener noreferrer">在这台电脑上也打开收发页面 ↗</a></p>
+      <details>
+        <summary>本房间的匹配诊断</summary>
+        <p id="diagnostic" data-testid="host-diagnostic" aria-live="polite"></p>
+        <p>仅在此页计数，不含 IP 或设备资料。没匹配到时，请确认访客在同一可信网络、使用同一测试页；已匹配但未通过直连时，检查 Chrome 本地网络权限和网络隔离。</p>
+      </details>
+      <p><a href="https://staging.innosage-tools.pages.dev/tools/sidesend" target="_blank" rel="noopener noreferrer">在这台电脑上也打开收发页面 ↗</a></p>
     </div>
     <aside>
       <h2>传输时请保持此页打开</h2>

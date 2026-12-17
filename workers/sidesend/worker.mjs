@@ -13,8 +13,11 @@ const worker = {
     if (typeof key !== "string") return refuse(key);
     if (!reviewCutoff(env.REVIEW_START, Date.now())) return refuse(410);
     const room = env.ROOMS.get(env.ROOMS.idFromName(key));
-    // Only forward the validated role. No cookies, addresses or request bodies.
-    return room.fetch(request.url, { headers: { Upgrade: "websocket" } });
+    // Forward the validated role and coarse ingress address family, never an
+    // address, prefix, cookie or original request header/body.
+    return room.fetch(request.url, { headers: {
+      Upgrade: "websocket", "SideSend-Family": key.startsWith("v4:") ? "IPv4" : "IPv6",
+    } });
   },
 };
 
@@ -104,6 +107,8 @@ export class DiscoveryRoom extends DurableObject {
     const reviewUntil = reviewCutoff(this.env.REVIEW_START, now);
     if (!reviewUntil) return refuse(410);
     const role = new URL(request.url).pathname === "/v1/host" ? "host" : "guest";
+    const family = request.headers.get("SideSend-Family");
+    if (family !== "IPv4" && family !== "IPv6") return refuse(403);
     // Per-egress burst limit, intentionally transient across object restarts.
     this.#joins = this.#joins.filter(time => now - time < 10_000);
     if (this.#joins.length >= 20) return refuse(429);
@@ -125,7 +130,7 @@ export class DiscoveryRoom extends DurableObject {
       guests = [peer];
     }
     this.#save(peer);
-    this.#send(peer, role === "host" ? { t: "ready", until: until(peer) } : { t: "ready", id: peer.id });
+    this.#send(peer, role === "host" ? { t: "ready", until: until(peer), family } : { t: "ready", id: peer.id, family });
     if (host) {
       for (const guest of guests) {
         guest.session = host.session;

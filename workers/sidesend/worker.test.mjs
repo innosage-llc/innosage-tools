@@ -86,12 +86,13 @@ async function connect(role, ip, origin, instance) {
   ws.addEventListener("close", event => push({ close: event.code }));
   ws.accept();
   const ready = await next();
+  const family = ip.includes(":") ? "IPv6" : "IPv4";
   if (role === "guest") {
     assert.match(ready.id, /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/);
-    assert.deepEqual(ready, { t: "ready", id: ready.id });
+    assert.deepEqual(ready, { t: "ready", id: ready.id, family });
   } else {
     assert.ok(ready.until > Date.now() && ready.until <= Date.now() + 1_800_000);
-    assert.deepEqual(ready, { t: "ready", until: ready.until });
+    assert.deepEqual(ready, { t: "ready", until: ready.until, family });
   }
   // Start the heartbeat right away so workerd can finish the close handshake.
   ws.send(JSON.stringify({ t: "ping" }));

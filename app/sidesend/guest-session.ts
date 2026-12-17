@@ -1,19 +1,23 @@
 import { direct, guestName, packet, roomLease, signaling, validId, type Link } from "@/lib/sidesend-rtc.mjs";
 
+export type DiscoveryStage = "connecting" | "waiting" | "checking";
+
 export type GuestState = {
   phase: "finding" | "found" | "pending" | "joined" | "closed";
   self: string;
   room: string;
   peers: { id: string; name: string; channel: RTCDataChannel; live: () => boolean }[];
   notice: string;
+  discovery?: DiscoveryStage;
+  family?: "IPv4" | "IPv6";
 };
 
 const explanations: Record<number, string> = {
   4001: "房主已离开，房间已关闭。",
-  4002: "没找到房主。请检查房间已开启、设备在同一网络且没有使用 VPN。",
+  4002: "匹配服务已连接，但没收到房主的邀请（D2）。请让房主查看「本房间的匹配诊断」，确认设备使用相同网络。",
   4003: "连接超时，请保持页面打开，重新查找。",
-  4004: "房间已满 30 分钟，请房主重新开房。",
-  4005: "房主未允许加入，或无法与房主直连。",
+  4004: "房间或本次测试窗口已到期，请房主重新开房。",
+  4005: "房主未允许加入，或直连未能建立（D4）。",
 };
 
 export function connectGuest(publish: (state: GuestState) => void) {
@@ -22,8 +26,11 @@ export function connectGuest(publish: (state: GuestState) => void) {
   let host: Link | undefined;
   let control: RTCDataChannel | undefined;
   const others = new Map<string, { link: Link; key: string; waiting: boolean }>();
-  const lost = "无法与房主直连，请检查网络及本地网络权限。不会改用云端传输。";
-  let state: GuestState = { phase: "finding", self: "", room: "", peers: [], notice: "" };
+  const unreachable = "未连上匹配服务（D1）。请确认使用测试页、设备可以上网，且测试窗口尚未结束。";
+  const lost = "接到邀请，但没建立局域网直连（D4）。请检查本地网络权限和 Wi-Fi 隔离，不会改用云端传输。";
+  const routeDenied = "浏览器已连接，但未能证明是局域网直连（D5）。为保护文件，本次已停止。";
+  const noCandidate = "接到邀请，但浏览器没有提供可用的本地连接（D3）。请用桌面或安卓 Chrome 确认本地网络权限。";
+  let state: GuestState = { phase: "finding", discovery: "connecting", self: "", room: "", peers: [], notice: "" };
 
   function update(change: Partial<GuestState>) {
     if (state.phase !== "closed") publish(state = { ...state, ...change });
@@ -33,7 +40,7 @@ export function connectGuest(publish: (state: GuestState) => void) {
   }
   const lease = roomLease(() => end("连接或房间已到期。请重新查找。"));
   const clock = setInterval(ping, 25_000);
-  let expiry = setTimeout(() => end(explanations[4002]), 70_000);
+  let expiry = setTimeout(() => end(self ? explanations[4002] : unreachable), 70_000);
 
   function end(notice: string) {
     if (state.phase === "closed") return;
@@ -68,7 +75,7 @@ export function connectGuest(publish: (state: GuestState) => void) {
     if (msg.t === "room" && state.phase === "finding" && validId(msg.room)) {
       clearTimeout(expiry);
       expiry = setTimeout(() => end("加入超时，请重新查找。"), 120_000);
-      return update({ phase: "found", room: "房间 " + msg.room.slice(0, 6).toUpperCase() });
+      return update({ phase: "found", discovery: undefined, room: "房间 " + msg.room.slice(0, 6).toUpperCase() });
     }
     if (msg.t === "approved" && state.phase === "pending") {
       clearTimeout(expiry);
@@ -100,24 +107,30 @@ export function connectGuest(publish: (state: GuestState) => void) {
 
   publish(state);
   socket.onopen = ping;
-  socket.onclose = ({ code }) => end(explanations[code] ?? "查找服务暂不可用或房间已满，请稍后重试。");
+  socket.onclose = ({ code }) => end(!self ? unreachable : code === 4005 && state.phase === "finding"
+    ? (host ? lost : "匹配中断，未收到完整的直连邀请（D3）。请房主查看本房间的匹配诊断。")
+    : explanations[code] ?? (host ? lost : explanations[4002]));
   socket.onmessage = ({ data }) => {
     const msg = packet(data);
     if (!lease.live()) return;
     if (msg?.t === "pong") return lease.pong();
     if (!self && msg?.t === "ready" && validId(msg.id)) {
       self = msg.id;
-      return update({ self: guestName(self) });
+      const family = msg.family === "IPv4" || msg.family === "IPv6" ? msg.family : undefined;
+      return update({ self: guestName(self), discovery: "waiting", family });
     }
     if (!self || host || msg?.t !== "offer" || typeof msg.sdp !== "string") return end(lost);
     if (!lease.bind(msg.until)) return;
-    host = direct(self, false, channel => {
-      control = channel;
-      channel.onmessage = event => receive(event.data);
-    }, () => end(lost));
+    update({ discovery: "checking" });
+    try {
+      host = direct(self, false, channel => {
+        control = channel;
+        channel.onmessage = event => receive(event.data);
+      }, reason => end(reason === "route" ? routeDenied : lost));
+    } catch { return end(noCandidate); }
     void host.signal(msg.sdp).then(sdp => {
       if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ t: "answer", sdp }));
-    }).catch(() => end(lost));
+    }).catch(() => end(noCandidate));
   };
 
   return {

@@ -40,7 +40,8 @@ ws.on('connection', async (client, request) => {
   client.pause();
   client.on('error', () => client.terminate());
   const res = await mf.dispatchFetch('https://discovery.test' + request.url, { headers: {
-    Upgrade: 'websocket', Origin: request.headers.origin, 'CF-Connecting-IP': '192.0.2.1',
+    Upgrade: 'websocket', Origin: request.headers.origin, 'CF-Connecting-IP': process.env.SIDESEND_LOCAL_SPLIT === '1' && request.url.endsWith('/guest')
+      ? '2001:db8::1' : '192.0.2.1',
   } });
   const remote = res.webSocket;
   if (!remote) return client.close(4000);

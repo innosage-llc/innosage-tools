@@ -227,8 +227,8 @@ function Install() {
     <section className={s.install}>
       <div className={s.line}>
         <h2><Laptop size={22} aria-hidden />用电脑开房间</h2>
-        <a data-testid="host-download" className={s.button} download href="/tools/sidesend-host-0.1.0.zip">
-          <Download size={16} aria-hidden />下载 Chrome 扩展 · v0.1.0
+        <a data-testid="host-download" className={s.button} download href="/tools/sidesend-host-0.1.1.zip">
+          <Download size={16} aria-hidden />下载 Chrome 扩展 · v0.1.1
         </a>
       </div>
       <ol>
@@ -397,6 +397,11 @@ export default function Guest() {
             </div>
           </> : <>
             {state?.room && <strong data-testid="room" className={s.room}>{state.room}</strong>}
+            {phase === "finding" && <p data-testid="discovery-stage" data-stage={state?.discovery}>
+              {state?.discovery === "checking" ? "已收到邀请，正在验证局域网直连…"
+                : state?.discovery === "waiting" ? "匹配服务已连接，正在等待同网络出口的房主…"
+                : "正在连接匹配服务…"}
+            </p>}
             {phase === "found" && <p>先和房主核对房间名，再申请加入。</p>}
             {phase === "pending" && <p>请房主核对下面的本机名称，再点「允许」。</p>}
             {state?.self && <p>本机：<strong data-testid="self">{state.self}</strong></p>}
@@ -410,7 +415,8 @@ export default function Guest() {
           </div>
         </section>
       )}
-      {state?.notice && <p className={s.notice} role="status">{state.notice}</p>}
+      {state?.notice && <p className={s.notice} data-testid="sidesend-notice" role="status">{state.notice}</p>}
+      {state?.family && (phase === "finding" || phase === "closed") && <p className={s.muted} data-testid="discovery-family">匹配连接：{state.family}（不显示 IP）</p>}
       {panels.map(panel => <Device key={panel.id} panel={panel} />)}
       {available && <Install />}
       <Help />

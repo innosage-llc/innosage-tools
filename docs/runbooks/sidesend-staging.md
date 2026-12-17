@@ -1,8 +1,8 @@
 # SideSend — Chrome staging pilot
 
 1. On a Mac or PC, open the verified staging deployment at /tools/sidesend.
-   Download v0.1.0, unzip it, then go to chrome://extensions, enable Developer mode,
-   and use **Load unpacked** on the directory containing manifest.json.
+   Download v0.1.1, unzip it, then go to chrome://extensions, enable Developer mode,
+   and use **Load unpacked** on the directory containing manifest.json. If replacing v0.1.0, close the old host tab and remove only the older SideSend test extension before loading the new folder.
    The ZIP requires no host, tabs, native messaging, or content-script permissions.
 2. Click SideSend in Chrome's extensions menu, then 创建房间. Keep its tab open.
    This tab is the room manager, **not** a transfer target. The host computer can
@@ -15,6 +15,12 @@
    and closing the room. Compare bytes or checksums in both directions.
    Files larger than 64 MiB each, folders and background sessions are out of scope.
    A room lasts at most 30 minutes and accepts eight guest sessions.
+
+## When discovery fails
+
+- **D1:** the page did not reach the staging match service. Check that the correct test URL and the time window are still valid.
+- **D2:** service connected but no room offer arrived. Open **本房间的匹配诊断** on the host. Compare the displayed IPv4/IPv6 on the host and guest. Different families explain the lack of pairing; identical families do not prove the same egress. Zero matches alone does not identify the cause. If the host saw a match but no successful direct link, the offer or route did not finish.
+- **D3/D4/D5:** an attempt reached the connection stage but no valid local path was established. Show only the visitor’s error code and the counters on the host. We do not collect IPs, device identifiers, SDP, or logs for these diagnostics.
 
 ## Boundaries
 
