@@ -196,6 +196,41 @@ test('export replaces the original MOV suffix with muted MP4', async () => {
   assert.equal(controller.createDownload()?.fileName,'camera-muted.mp4');
 });
 
+test('verified 8-bit HVC1 QuickTime is mute-only; HDR and alternate tracks stay blocked', async () => {
+  const input = `Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'source.mp4':
+    major_brand : qt
+  Duration: 00:00:06.00, start: 0.000000
+    Stream #0:0: Video: hevc (Main) (hvc1 / 0x31637668), yuv420p(tv, progressive), 320x240, 24 fps
+    Stream #0:1: Audio: aac (LC), 48000 Hz, stereo
+`;
+  const hevc = parseFfmpegMetadata(input);
+  assert.equal(hevc.videoCodec, 'hevc');
+  for (const invalid of [input.replace('hvc1','hev1'), input.replace('yuv420p','yuv420p10le'),
+    input.replace('progressive','smpte2084'), input.replace('qt','isom'),
+    input + '    Stream #0:2: Audio: aac (LC), 48000 Hz, stereo']) {
+    assert.throws(() => parseFfmpegMetadata(invalid), /not a supported MP4 or MOV for editing/);
+  }
+  const {controller,rendered}=harness({
+    inspect:async()=>hevc,
+    inspectBrowser:async()=>({duration:6,width:320,height:240}),
+    extractBrowserFrame:async()=>new Blob(['png'],{type:'image/png'}),
+  });
+  await controller.selectSource(file('iphone.mov'));
+  const ready=controller.getSnapshot();
+  assert.deepEqual([ready.canCut,ready.canMute,ready.frameOnly],[false,true,false]);
+  const cmd=(operationId: string)=>{
+    const {sourceGeneration,version}=controller.getSnapshot();
+    return {operationId,sourceGeneration,version};
+  };
+  assert.equal(controller.setSegments([{start:1,end:2}]),false);
+  assert.equal(controller.validateCutPlan([{start:1,end:2}]),false);
+  assert.equal(rendered.length,0);
+  controller.setMute('all');
+  await controller.cut(cmd('mute-iphone'));
+  assert.equal(controller.createDownload()?.fileName,'iphone-muted.mp4');
+  assert.deepEqual(rendered,[[]]);
+});
+
 test('clip validation keeps original-relative order and enforces every range and output bound', () => {
   const clips = [{ start: 20, end: 25 }, { start: 2, end: 8 }];
   validateVideoClips(clips, 300);

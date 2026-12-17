@@ -124,7 +124,7 @@ export class VideoScissorsRemoteAdapter {
     }
     const audioMode = s.audioPending ? 'pending' : s.mute === 'all' ? 'all' : s.mute.length ? 'ranges' : 'original';
     return { ...(s.canCut ? { audioMode } : {}), duration: s.duration, generation: s.sourceGeneration, version: s.version,
-      hasOutput: s.hasOutput, canUndo: s.canUndo, latestOperationId: this.latest, errorCode: s.error ? 'LOCAL_FAILURE' : 'NONE' };
+      hasOutput: s.hasOutput, canUndo: s.canCut && s.canUndo, latestOperationId: this.latest, errorCode: s.error ? 'LOCAL_FAILURE' : 'NONE' };
   }
   execute(input: unknown): Promise<RemoteResult> {
     return this.admit(parseRemoteCommand(input), false);
@@ -150,11 +150,14 @@ export class VideoScissorsRemoteAdapter {
     if (this.stopped || this.active || before.busy || c.generation !== before.sourceGeneration || c.version !== before.version) return Promise.resolve(result('stale'));
     if (!local && before.audioPending && c.kind !== 'extractframe') return Promise.resolve(result('failed'));
     if (c.kind === 'undo') {
+      if (!local && before.canMute && !before.canCut) return Promise.resolve(result('failed'));
       if (c.targetOperationId !== this.latest || !this.controller.undo({ operationId: c.operationId, sourceGeneration: c.generation, version: c.version })) return Promise.resolve(result('stale'));
       this.latest = c.operationId;
       return Promise.resolve(result('completed'));
     }
-    if (c.kind !== 'extractframe' && !before.canCut) return Promise.resolve(result('failed'));
+    if (c.kind !== 'extractframe' && !before.canCut && !(local && c.kind === 'cut' && !c.clips.length && before.canMute)) {
+      return Promise.resolve(result('failed'));
+    }
     if (c.kind === 'mute' && c.ranges !== 'all' && c.ranges.some(r => r.end > before.duration)) return Promise.resolve(result('failed'));
     if (c.kind === 'cut' && (!local || c.clips.length)) {
       try { validateVideoClips(c.clips, before.duration); } catch { return Promise.resolve(result('failed')); }

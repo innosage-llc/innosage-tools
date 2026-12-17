@@ -1,7 +1,7 @@
 # Video Scissors local processing
 
 Video Scissors inspects and processes a user-selected MP4 or MOV entirely in the
-browser. The source is never modified. Supported edits use H.264 video with AAC audio, or QuickTime MOV with 16-bit PCM audio (signed little/big endian); exports remain MP4. Preview/PNG can fall back to the browser decoder for HEVC and other browser-playable MP4/MOV sources, but format alone does not unlock cut or mute. Clip intervals remain relative to the
+browser. The source is never modified. A narrow local-only HEVC audio path accepts browser-decodable QuickTime HVC1 Main (8-bit SDR, a single HEVC stream and one AAC stream) within edit limits. It copies the HEVC stream into MP4 and verifies preview before completion; no timeline cuts, title cards or agent muting on HEVC. HDR/10-bit/other formats may preview only. Supported edits use H.264 video with AAC audio, or QuickTime MOV with 16-bit PCM audio (signed little/big endian); exports remain MP4. Preview/PNG can fall back to the browser decoder for HEVC and other browser-playable MP4/MOV sources, but format alone does not unlock cut or mute. Clip intervals remain relative to the
 original source and are concatenated in the listed order. Cuts re-encode H.264/AAC.
 Audio-only edits copy the primary video packets and encode modified audio as
 AAC, which is lossy. The page does not send media to an

@@ -46,8 +46,10 @@ export const videoScissorsRenderer: VideoScissorsRenderer = {
       return parsed;
     });
   },
-  render(file, clips, signal, onProgress, cover, mute = [], metadata) {
-    return withFfmpeg(signal, async (ffmpeg) => {
+  async render(file, clips, signal, onProgress, cover, mute = [], metadata) {
+    const hevc = metadata?.videoCodec === 'hevc';
+    if (hevc && (clips.length || cover)) throw new Error('HEVC supports only audio muting, not cuts or title cards.');
+    const output = await withFfmpeg(signal, async (ffmpeg) => {
       await writeSource(ffmpeg, file, signal);
       const width = cover ? Math.floor(cover.metadata.width / 2) * 2 : 0;
       const height = cover ? Math.floor(cover.metadata.height / 2) * 2 : 0;
@@ -68,6 +70,7 @@ export const videoScissorsRenderer: VideoScissorsRenderer = {
           '-c:a', 'aac',
         ] : [
           '-map', '0:V:0', '-map', '0:a:0', '-c:v', 'copy',
+          ...(hevc ? ['-tag:v', 'hvc1'] : []),
           ...(mute === 'all' || mute.length ? ['-af', sourceAudioFilter(mute), '-c:a', 'aac'] : ['-c:a', metadata?.audioCodec?.startsWith('pcm_') ? 'aac' : 'copy']),
         ];
         const code = await ffmpeg.exec([
@@ -85,5 +88,8 @@ export const videoScissorsRenderer: VideoScissorsRenderer = {
         ffmpeg.off('progress', onProgressEvent);
       }
     });
+    // Do not replace the preview with an MP4 this browser cannot actually decode.
+    if (hevc) await inspectBrowserVideo(new File([output], 'hevc-output.mp4', {type:'video/mp4'}), signal);
+    return output;
   },
 };

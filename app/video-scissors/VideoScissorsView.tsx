@@ -2,7 +2,7 @@
 
 import { useRef, useState } from 'react';
 import { MAX_MUTE_RANGES, type AudioMute } from '@/lib/video-scissors-audio';
-import { FRAME_ONLY_MESSAGE } from '@/lib/video-scissors';
+import { FRAME_ONLY_MESSAGE, MUTE_ONLY_MESSAGE } from '@/lib/video-scissors';
 import { ToolsLayout } from '@/components/ToolsLayout';
 import {
   Scissors,
@@ -27,6 +27,7 @@ export interface VideoScissorsViewProps {
   remoteAvailable: boolean;
   frameOnly: boolean;
   canCut: boolean;
+  canMute: boolean;
   frameUrl: string | null;
   frameTimeSeconds: number | null;
   onCapture: (timeSeconds: number) => void;
@@ -67,7 +68,7 @@ function formatSeconds(sec: number): string {
 
 export default function VideoScissorsView({
   remoteAvailable,
-  frameOnly, canCut, frameUrl, frameTimeSeconds, onCapture, onDownloadFrame,
+  frameOnly, canCut, canMute, frameUrl, frameTimeSeconds, onCapture, onDownloadFrame,
   fileName,
   duration,
   originalUrl,
@@ -262,6 +263,7 @@ export default function VideoScissorsView({
           </div>
 
           {frameOnly && <p className="rounded-xl border border-orange-200 bg-orange-50 p-4 text-sm text-orange-900">{FRAME_ONLY_MESSAGE}</p>}
+          {canMute && !canCut && <p className="rounded-xl border border-orange-200 bg-orange-50 p-4 text-sm text-orange-900">{MUTE_ONLY_MESSAGE}</p>}
 
           {/* Step 2: Video Preview */}
           <div className="space-y-4 pt-4 border-t border-zinc-200">
@@ -502,7 +504,7 @@ export default function VideoScissorsView({
             )}
           </div>
 
-          <fieldset disabled={busy || !canCut} className="min-w-0 space-y-4 border-t border-zinc-200">
+          <fieldset disabled={busy || !canMute} className="min-w-0 space-y-4 border-t border-zinc-200">
             <legend className="float-left w-full pt-4 mb-3 flex items-center text-lg font-bold text-zinc-900">
               <span className="bg-orange-100 text-orange-600 w-7 h-7 rounded-full flex items-center justify-center mr-2.5 text-xs font-bold">4</span>
               Audio
@@ -603,7 +605,7 @@ export default function VideoScissorsView({
               <button
                 type="button"
                 onClick={onCut}
-                disabled={busy || !canCut || (!segments.length && !audioOnly)}
+                disabled={busy || (audioOnly ? !canMute : !canCut || !segments.length)}
                 aria-label={actionLabel === 'Cut Video' ? 'Cut video segments' : actionLabel}
                 className="flex-1 min-w-[200px] py-3.5 px-6 rounded-xl font-bold text-base flex items-center justify-center gap-2 transition-all bg-orange-600 hover:bg-orange-700 text-white shadow-sm hover:shadow disabled:opacity-50 disabled:cursor-not-allowed"
               >
@@ -680,7 +682,7 @@ export default function VideoScissorsView({
                 <Film className="w-4 h-4 text-zinc-500 shrink-0 mt-0.5" />
                 <div>
                   <strong className="text-zinc-900">Supported Input:</strong>{' '}
-                  PNG: browser-playable MP4 or MOV, including HEVC when supported. Cut or mute: H.264 video with AAC (or 16-bit PCM audio in MOV).
+                  PNG: browser-playable MP4 or MOV. Cut or mute: H.264 video with AAC (or 16-bit PCM audio in MOV).
                 </div>
               </div>
 

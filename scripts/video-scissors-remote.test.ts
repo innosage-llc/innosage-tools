@@ -543,3 +543,34 @@ test('agent mute is additive, scoped, replay-safe, undoable and fenced on lease 
   assert.deepEqual(f.controller.getSnapshot().mute, [{ start: 0, end: 1.1 }]);
   await f.adapter.dispose(); f.controller.dispose();
 });
+
+test('HEVC MOV local mute and undo work without advertising or granting agent edits', async () => {
+  const native = {width:320, height:240, duration:6};
+  let renders=0;
+  const controller=new VideoScissorsController({renderer:{
+    inspect:async()=>({...native,framesPerSecond:24,videoCodec:'hevc',audioCodec:'aac',container:'quicktime'}),
+    inspectBrowser:async()=>native,
+    extractBrowserFrame:async()=>new Blob(['png'],{type:'image/png'}),
+    render:async()=>{renders++;return new Blob(['mp4'],{type:'video/mp4'});},
+  }});
+  const adapter=new VideoScissorsRemoteAdapter(controller,{
+    claim:async()=>null, report:async()=>{}, cancellation:async()=>false, revoke:async()=>{}, publish:async()=>{},
+  });
+  try {
+    await controller.selectSource(new File(['synthetic'],'iphone.mov'));
+    const command = (operationId: string) => {
+      const {generation,version} = adapter.metadata();
+      return {operationId,generation,version};
+    };
+    assert.equal(adapter.metadata().audioMode,undefined);
+    assert.equal((await adapter.execute({...command('remote-mute'),kind:'mute',ranges:'all'})).status,'failed');
+    assert.equal(renders,0);
+    assert(controller.setMute('all'));
+    assert.equal((await adapter.localCut('local-mute',[])).status,'completed');
+    assert.equal(renders,1);
+    assert.equal(adapter.metadata().audioMode,undefined);
+    assert.equal(adapter.metadata().canUndo,false);
+    assert.equal((await adapter.execute({...command('remote-undo'),kind:'undo',targetOperationId:'local-mute'})).status,'failed');
+    assert.equal((await adapter.localUndo('local-undo')).status,'completed');
+  } finally { await adapter.dispose(); controller.dispose(); }
+});

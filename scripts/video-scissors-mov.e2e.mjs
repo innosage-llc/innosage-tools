@@ -95,7 +95,7 @@ try {
       v.currentTime=0;
     });
   };
-  const rendered = async (mode, expected, output) => {
+  const rendered = async (mode, expected, output, codec='h264') => {
     await page.getByRole('radio',{name:mode,exact:true}).check();
     if(mode==='Mute ranges'){
       await page.getByLabel('Mute 1 start seconds').fill('1.123');
@@ -109,7 +109,8 @@ try {
     const path = join(temp,output);
     await dl.saveAs(path);
     const info=probe(path);
-    assert.equal(info.streams[0].codec_name,'h264');
+    assert.equal(info.streams[0].codec_name,codec);
+    if(codec==='hevc') assert.equal(info.streams[0].codec_tag_string,'hvc1');
     assert.equal(info.streams[1].codec_name,'aac');
     assert.equal(info.format.tags.major_brand,'isom');
     assert(Math.abs(Number(info.format.duration)-6)<.07);
@@ -141,14 +142,23 @@ try {
   const hevc=gen('iphone-hevc.mov','hevc_videotoolbox','aac');
   assert.equal(probe(hevc).streams[0].codec_name,'hevc');
   await open(hevc);
-  await page.getByText(/Frame-only: PNG extraction works/).first().waitFor();
+  await page.getByText(/HEVC MOV: local audio muting only/).first().waitFor();
   await ready('Original video preview');
-  assert.equal(await page.getByRole('radio',{name:'Mute all',exact:true}).isDisabled(),true);
+  assert.equal(await page.getByRole('button',{name:'Cut video segments',exact:true}).isDisabled(),true);
+  const hevcPartial=await rendered('Mute ranges','Selected ranges muted. Preview or download your MP4.','hevc-range.mp4','hevc');
+  const hevcLevels=levels(hevcPartial);
+  assert(hevcLevels(.75,1)>.02 && hevcLevels(1.2,2.7)<.0001 && hevcLevels(3,4)>.02);
+  const hevcSilent=await rendered('Mute all','All audio muted. Preview or download your MP4.','hevc-all.mp4','hevc');
+  assert.equal(levels(hevcSilent)(0,5.9),0);
+  for(const out of [hevcPartial,hevcSilent]){
+    assert.equal(video(out),video(hevc));
+    assert.deepEqual(time(out),time(hevc));
+  }
   await open(gen('synthetic.webm','libvpx-vp9','libopus'),'video/quicktime','renamed.mov');
   await page.getByText(/no supported container header/).first().waitFor();
   assert.equal(await page.getByRole('radio',{name:'Mute all',exact:true}).isDisabled(),true);
   assert.deepEqual(attempts,[]);
-  console.log(JSON.stringify({proofs,hevc:'frame-only',webmWithFakeMovExtension:'rejected',externalOrUploadRequests:0}));
+  console.log(JSON.stringify({proofs,hevc:'mute-only hvc1; original video packet hash and timestamps unchanged',webmWithFakeMovExtension:'rejected',externalOrUploadRequests:0}));
 } finally {
   await browser?.close();
   local?.server.close();

@@ -95,7 +95,12 @@ export function parseFfmpegMetadata(log: string): VideoMetadata {
   const quicktime = /^\s*major_brand\s*:\s*qt\s*$/im.test(formatMetadata);
   const readAudioCodec = (line: string) => /\bAudio:\s*(\w+)/i.exec(line)?.[1].toLowerCase();
   const audioCodec = audioLine && readAudioCodec(audioLine);
-  if (!videoLine || videoLines.some((line) => !/Video:\s*h264\b/i.test(line)) || !audioCodec ||
+  // Copy only a verified hvc1 8-bit Main, SDR QuickTime track. Never relabel
+  // hev1, attempt an HDR/ProRes conversion, or silently use alternate streams.
+  const hevc = quicktime && videoLines.length === 1 && audioLines.length === 1 && audioCodec === 'aac' &&
+    /Video:\s*hevc\s*\(Main\)\s*\(hvc1\s*\//i.test(videoLine ?? '') && /,\s*yuv420p(?:\(|,|\s)/i.test(videoLine) &&
+    !/dovi|dolby vision|smpte2084|arib-std-b67|bt2020|hdr10|mastering display|content light/i.test(log);
+  if (!videoLine || (!hevc && videoLines.some((line) => !/Video:\s*h264\b/i.test(line))) || !audioCodec ||
     audioLines.some(line => {
       const codec = readAudioCodec(line);
       return codec !== 'aac' && !(quicktime && codec && EDITABLE_MOV_PCM.test(codec));
@@ -113,17 +118,19 @@ export function parseFfmpegMetadata(log: string): VideoMetadata {
     width: Number(dimensions[1]),
     height: Number(dimensions[2]),
     framesPerSecond: Number(frameRate[1]),
-    videoCodec: 'h264',
+    videoCodec: hevc ? 'hevc' : 'h264',
     audioCodec,
     ...(quicktime ? { container: 'quicktime' as const } : {}),
   };
 }
 
+export const MUTE_ONLY_MESSAGE = 'HEVC MOV: local audio muting only. MP4 export keeps the HEVC video unchanged. To cut or add a title card, use H.264.';
 export const FRAME_ONLY_MESSAGE = 'Frame-only: PNG extraction works locally. To cut or mute, use H.264 video with AAC (or 16-bit PCM in MOV), ≤1080p and ≤30 fps.';
 
 export interface VideoScissorsSnapshot {
   frameOnly: boolean;
   canCut: boolean;
+  canMute: boolean;
   frameUrl: string | null;
   frameTimeSeconds: number | null;
   sourceGeneration: number;
@@ -199,7 +206,8 @@ export function validateMetadata(metadata: VideoMetadata): void {
   }
   const editableAudio = metadata.audioCodec === 'aac' ||
     (metadata.container === 'quicktime' && metadata.audioCodec && EDITABLE_MOV_PCM.test(metadata.audioCodec));
-  if (metadata.videoCodec !== 'h264' || !editableAudio) throw new Error(EDITABLE_CODECS);
+  const eligibleHevcAudioOnly = metadata.videoCodec === 'hevc' && metadata.container === 'quicktime' && metadata.audioCodec === 'aac';
+  if ((!eligibleHevcAudioOnly && metadata.videoCodec !== 'h264') || !editableAudio) throw new Error(EDITABLE_CODECS);
 }
 
 export function validateBrowserMetadata(metadata: BrowserVideoMetadata): void {
@@ -264,6 +272,7 @@ export class VideoScissorsController {
   private snapshot: VideoScissorsSnapshot = {
     frameOnly: false,
     canCut: false,
+    canMute: false,
     frameUrl: null,
     frameTimeSeconds: null,
     sourceGeneration: 0,
@@ -328,6 +337,7 @@ export class VideoScissorsController {
     this.snapshot = {
       frameOnly: false,
       canCut: false,
+      canMute: false,
       frameUrl: null,
       frameTimeSeconds: null,
       sourceGeneration: generation,
@@ -365,7 +375,7 @@ export class VideoScissorsController {
   }
 
   setMute(mute: AudioMute, sourceGeneration = this.snapshot.sourceGeneration): boolean {
-    if (this.disposed || this.snapshot.busy || !this.snapshot.canCut || sourceGeneration !== this.snapshot.sourceGeneration) return false;
+    if (this.disposed || this.snapshot.busy || !this.snapshot.canMute || sourceGeneration !== this.snapshot.sourceGeneration) return false;
     const audioPending = JSON.stringify(mute) !== JSON.stringify(this.latestMute);
     this.snapshot = { ...this.snapshot, version: this.snapshot.version + 1, mute, audioPending, error: null, status: '' };
     this.publish();
@@ -393,6 +403,7 @@ export class VideoScissorsController {
       return Promise.resolve();
     }
     const source = this.source, metadata = this.metadata;
+    const nativeFrames = this.snapshot.frameOnly || metadata.videoCodec === 'hevc';
     const abort = new AbortController(), generation = this.snapshot.sourceGeneration;
     this.acceptedIds.add(command.operationId);
     this.active = { id: command.operationId, kind: 'extractframe', sourceGeneration: generation, abort };
@@ -401,7 +412,7 @@ export class VideoScissorsController {
     this.publish();
     const task = (async () => {
       try {
-        const blob = this.snapshot.frameOnly
+        const blob = nativeFrames
           ? await this.renderer.extractBrowserFrame!(source, timeSeconds, abort.signal)
           : await this.renderer.extractFrame!(source, timeSeconds, metadata, abort.signal);
         if (!this.isActive(command.operationId, generation) || abort.signal.aborted) return;
@@ -416,7 +427,7 @@ export class VideoScissorsController {
       } catch (error) {
         if (!this.isActive(command.operationId, generation)) return;
         this.operationStatuses.set(command.operationId, abort.signal.aborted ? 'cancelled' : 'failed');
-        this.snapshot = { ...this.snapshot, error: this.snapshot.frameOnly ? `${this.message(error, 'Browser frame extraction failed.')} Your previous PNG was kept.` : 'Frame extraction failed. Your previous PNG was kept.', status: '', progress: 0 };
+        this.snapshot = { ...this.snapshot, error: nativeFrames ? `${this.message(error, 'Browser frame extraction failed.')} Your previous PNG was kept.` : 'Frame extraction failed. Your previous PNG was kept.', status: '', progress: 0 };
       } finally {
         if (this.isActive(command.operationId, generation)) {
           this.active = null;
@@ -466,9 +477,10 @@ export class VideoScissorsController {
 
   validateCutPlan(clips: VideoClip[], presetId = this.snapshot.coverPresetId, mute = this.snapshot.mute): boolean {
     try {
-      if (!this.snapshot.canCut) throw new Error(FRAME_ONLY_MESSAGE);
+      if (!this.snapshot.canMute) throw new Error(FRAME_ONLY_MESSAGE);
       const ranges = normalizeMute(mute, this.snapshot.duration);
       const audioOnly = !clips.length && !presetId && (ranges === 'all' || ranges.length || this.snapshot.audioPending);
+      if (!audioOnly && !this.snapshot.canCut) throw new Error(MUTE_ONLY_MESSAGE);
       if (!audioOnly) validateVideoClips(clips, this.snapshot.duration);
       if (clips.length && ranges !== 'all' && ranges.some(range =>
         !(this.latestMute !== 'all' && this.latestMute.some(old => old.start === range.start && old.end === range.end)) &&
@@ -551,6 +563,7 @@ export class VideoScissorsController {
       validateSourceSize(file.size);
       let metadata: VideoMetadata;
       let frameOnly = false;
+      let muteOnly = false;
       let inspected = false;
       try {
         metadata = await this.renderer.inspect(file, abort.signal);
@@ -565,6 +578,17 @@ export class VideoScissorsController {
         metadata = { ...native, framesPerSecond: null, videoCodec: null, audioCodec: null };
         frameOnly = true;
       }
+      if (!frameOnly && metadata.videoCodec === 'hevc') {
+        if (!this.renderer.inspectBrowser || !this.renderer.extractBrowserFrame) throw new VideoInspectionError(EDITABLE_CODECS);
+        const native = await this.renderer.inspectBrowser(file, abort.signal);
+        validateBrowserMetadata(native);
+        if (Math.abs(native.duration - metadata.duration) > .1) {
+          metadata = { ...native, framesPerSecond: null, videoCodec: null, audioCodec: null };
+          frameOnly = true;
+        } else {
+          muteOnly = true;
+        }
+      }
       if (!this.isActive(id, generation) || abort.signal.aborted) {
         if (this.operationStatuses.get(id) === 'running') this.operationStatuses.set(id, 'stale');
         return;
@@ -573,7 +597,7 @@ export class VideoScissorsController {
       this.metadata = metadata;
       this.active = null;
       this.operationStatuses.set(id, 'completed');
-      this.snapshot = { ...this.snapshot, version: this.snapshot.version + 1, duration: metadata.duration, frameOnly, canCut: !frameOnly, busy: false, status: frameOnly ? FRAME_ONLY_MESSAGE : 'Video ready. Clip times use the original video.', error: null };
+      this.snapshot = { ...this.snapshot, version: this.snapshot.version + 1, duration: metadata.duration, frameOnly, canCut: !frameOnly && !muteOnly, canMute: !frameOnly, busy: false, status: frameOnly ? FRAME_ONLY_MESSAGE : muteOnly ? MUTE_ONLY_MESSAGE : 'Video ready. Clip times use the original video.', error: null };
       this.publish();
     } catch (error) {
       if (!this.isActive(id, generation)) {

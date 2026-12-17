@@ -62,6 +62,7 @@ export default function VideoScissorsApp() {
       remoteAvailable={remoteAvailable}
       frameOnly={snapshot.frameOnly}
       canCut={snapshot.canCut}
+      canMute={snapshot.canMute}
       fileName={snapshot.fileName}
       duration={snapshot.duration}
       originalUrl={snapshot.originalUrl}
