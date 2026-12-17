@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState } from 'react';
+import { MAX_MUTE_RANGES, type AudioMute } from '@/lib/video-scissors-audio';
 import { ToolsLayout } from '@/components/ToolsLayout';
 import {
   Scissors,
@@ -34,6 +35,9 @@ export interface VideoScissorsViewProps {
   originalUrl: string | null;
   previewUrl: string | null;
   segments: Array<{ start: number; end: number }>;
+  mute: AudioMute;
+  audioPending: boolean;
+  onMuteChange: (mute: AudioMute) => void;
   busy: boolean;
   progress: number;
   status: string;
@@ -68,6 +72,9 @@ export default function VideoScissorsView({
   originalUrl,
   previewUrl,
   segments,
+  mute,
+  audioPending,
+  onMuteChange,
   busy,
   progress,
   status,
@@ -86,7 +93,12 @@ export default function VideoScissorsView({
   const activePreviewSrc = previewUrl || originalUrl;
   const isEditedPreview = Boolean(previewUrl);
 
-  const plannedOutputDuration = segments.reduce((sum, seg) => {
+  const ranges = mute === 'all' ? [] : mute;
+  const muting = mute === 'all' || ranges.length > 0;
+  const audioOnly = !segments.length && (muting || audioPending);
+  const actionLabel = muting ? (audioOnly ? 'Apply mute' : 'Cut & mute')
+    : audioOnly ? 'Restore audio' : 'Cut Video';
+  const plannedOutputDuration = audioOnly ? duration : segments.reduce((sum, seg) => {
     const length = seg.end > seg.start ? seg.end - seg.start : 0;
     return sum + length;
   }, 0);
@@ -136,7 +148,7 @@ export default function VideoScissorsView({
             Video Scissors
           </h1>
           <p className="text-base text-zinc-600">
-            Cut and splice MP4 video clips locally with sub-second precision. Source and output never leave your browser.
+            Cut clips or mute all or part of an MP4. Source and output never leave your browser.
           </p>
         </div>
 
@@ -148,7 +160,7 @@ export default function VideoScissorsView({
               <p className="font-semibold text-zinc-900">Want to control Video Scissors from ChatGPT?</p>
               <p className="text-sm text-zinc-600">
                 Open the MCP-enabled editor in a separate tab and select your video there again.
-                Your video stays local; the two tabs do not share media.
+                Your video stays local; tabs do not share media. Agent muting requires a connected editor with the mute tool.
               </p>
             </div>
             <a href="https://video-scissors-mcp-d.innosage-draft.workers.dev/tools/video-scissors"
@@ -319,7 +331,7 @@ export default function VideoScissorsView({
                   {formatSeconds(plannedOutputDuration)}
                 </div>
                 <p className="mt-0.5 text-xs text-orange-700/80">
-                  Sum of segment lengths ({segments.length} {segments.length === 1 ? 'clip' : 'clips'})
+                  {audioOnly ? 'Full video, no cuts' : <>Sum of segment lengths ({segments.length} {segments.length === 1 ? 'clip' : 'clips'})</>}
                 </p>
               </div>
             </div>
@@ -489,7 +501,55 @@ export default function VideoScissorsView({
             )}
           </div>
 
-          {/* Step 4: Actions & Processing */}
+          <fieldset disabled={busy || !canCut} className="min-w-0 space-y-4 border-t border-zinc-200">
+            <legend className="float-left w-full pt-4 mb-3 flex items-center text-lg font-bold text-zinc-900">
+              <span className="bg-orange-100 text-orange-600 w-7 h-7 rounded-full flex items-center justify-center mr-2.5 text-xs font-bold">4</span>
+              Audio
+            </legend>
+            <div className="clear-both flex flex-wrap gap-2 text-sm text-zinc-800">
+              {(['Keep audio', 'Mute all', 'Mute ranges'] as const).map((label) => (
+                <label key={label} className="flex items-center gap-2 px-3 py-2.5 border border-zinc-200 rounded-xl cursor-pointer has-checked:bg-orange-50 has-checked:border-orange-300 has-disabled:opacity-50">
+                  <input type="radio" name="mute-mode" className="accent-orange-600"
+                    checked={label === 'Keep audio' ? !muting : label === 'Mute all' ? mute === 'all' : !!ranges.length}
+                    onChange={() => onMuteChange(label === 'Keep audio' ? [] : label === 'Mute all' ? 'all' : [{ start: 0, end: Math.min(1, duration) }])} />
+                  {label}
+                </label>
+              ))}
+            </div>
+            <p className="text-xs text-zinc-600">
+              {ranges.length > 0 && 'Use original video seconds. Overlapping ranges merge and apply to every kept copy. '}
+              {segments.length ? 'Audio changes apply to the clips above.' : 'Leave clips empty to keep the full video.'}
+            </p>
+            {ranges.map((range, index) => (
+              <div key={index} className="grid grid-cols-[1fr_1fr_auto] items-end gap-2">
+                {(['start', 'end'] as const).map((field) => (
+                  <label key={field} className="min-w-0 text-xs font-medium text-zinc-700">
+                    {field === 'start' ? 'Start' : 'End'} (s)
+                    <input type="number" step="any" min={0} max={duration}
+                      aria-label={`Mute ${index + 1} ${field} seconds`}
+                      className="w-full px-3 py-2 mt-1 rounded-lg border border-zinc-300 text-base font-mono"
+                      value={Number.isFinite(range[field]) ? range[field] : ''}
+                      onChange={(e) => onMuteChange(ranges.map((item, i) => i === index ? { ...item, [field]: e.target.valueAsNumber } : item))} />
+                  </label>
+                ))}
+                <button type="button" aria-label={`Remove mute range ${index + 1}`}
+                  onClick={() => onMuteChange(ranges.filter((_, i) => i !== index))}
+                  className="p-3 text-zinc-600 hover:text-red-700"><Trash2 size={18} /></button>
+              </div>
+            ))}
+            {ranges.length > 0 && (
+              <button type="button" className="flex items-center gap-2 py-2 text-sm font-semibold text-zinc-800 disabled:opacity-40"
+                disabled={ranges.length >= MAX_MUTE_RANGES}
+                onClick={() => onMuteChange([...ranges, { start: NaN, end: NaN }])}>
+                <Plus size={16} /> Add mute range
+              </button>
+            )}
+            {audioPending && !busy && <p role="note" className="text-sm text-orange-800">
+              Audio changes are not in the preview yet. Choose “{actionLabel}” before downloading.
+            </p>}
+          </fieldset>
+
+          {/* Actions & Processing */}
           <div className="space-y-4 pt-4 border-t border-zinc-200">
             {/* Status & Progress */}
             {(busy || status) && (
@@ -542,8 +602,8 @@ export default function VideoScissorsView({
               <button
                 type="button"
                 onClick={onCut}
-                disabled={busy || !canCut || segments.length === 0}
-                aria-label="Cut video segments"
+                disabled={busy || !canCut || (!segments.length && !audioOnly)}
+                aria-label={actionLabel === 'Cut Video' ? 'Cut video segments' : actionLabel}
                 className="flex-1 min-w-[200px] py-3.5 px-6 rounded-xl font-bold text-base flex items-center justify-center gap-2 transition-all bg-orange-600 hover:bg-orange-700 text-white shadow-sm hover:shadow disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {busy ? (
@@ -554,7 +614,7 @@ export default function VideoScissorsView({
                 ) : (
                   <>
                     <Scissors size={20} />
-                    <span>Cut Video</span>
+                    <span>{actionLabel}</span>
                   </>
                 )}
               </button>
@@ -587,7 +647,7 @@ export default function VideoScissorsView({
               <button
                 type="button"
                 onClick={onDownload}
-                disabled={!hasOutput || busy}
+                disabled={!hasOutput || busy || audioPending}
                 aria-label="Download cut MP4 video"
                 className="py-3.5 px-6 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-all bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm disabled:opacity-40 disabled:cursor-not-allowed"
               >
@@ -619,7 +679,7 @@ export default function VideoScissorsView({
                 <Film className="w-4 h-4 text-zinc-500 shrink-0 mt-0.5" />
                 <div>
                   <strong className="text-zinc-900">Supported Input:</strong>{' '}
-                  PNG: browser-playable MP4, including HEVC when supported by your browser. Cut: H.264 video and AAC audio.
+                  PNG: browser-playable MP4, including HEVC when supported by your browser. Cut or mute: H.264 video and AAC audio.
                 </div>
               </div>
 
@@ -627,7 +687,7 @@ export default function VideoScissorsView({
                 <Info className="w-4 h-4 text-zinc-500 shrink-0 mt-0.5" />
                 <div>
                   <strong className="text-zinc-900">Provisional Limits:</strong>{' '}
-                  Up to 100 MB and 5 minutes. PNG: up to 4096 × 4096 pixels. Cut: up to 1080p pixels and 30 fps.
+                  Up to 100 MB and 5 minutes. PNG: up to 4096 × 4096 pixels. Cut or mute: up to 1080p pixels and 30 fps.
                 </div>
               </div>
             </div>

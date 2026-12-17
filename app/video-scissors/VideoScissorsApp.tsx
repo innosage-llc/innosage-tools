@@ -67,6 +67,9 @@ export default function VideoScissorsApp() {
       originalUrl={snapshot.originalUrl}
       previewUrl={snapshot.previewUrl}
       segments={snapshot.segments}
+      mute={snapshot.mute}
+      audioPending={snapshot.audioPending}
+      onMuteChange={(mute) => { controller.setMute(mute, snapshot.sourceGeneration); }}
       busy={snapshot.busy}
       progress={snapshot.progress / 100}
       status={snapshot.status}

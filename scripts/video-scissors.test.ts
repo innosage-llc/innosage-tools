@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { normalizeMute, sourceAudioFilter } from '../lib/video-scissors-audio.ts';
 import { COVER_PRESETS, localCoverTitle } from '../lib/video-scissors-covers.ts';
 import {
   VIDEO_SCISSORS_LIMITS,
@@ -553,4 +554,59 @@ test('late native probe after source replacement is stale; cancelled native fram
   h.controller.cancel(); pending.resolve(new Blob(['late'], { type: 'image/png' })); await task;
   assert.equal(h.controller.getOperationStatus('cancel-native'), 'cancelled'); assert.equal(h.controller.createFrameDownload()!.blob, good);
   h.controller.dispose();
+});
+
+test('mute ranges are bounded original-source seconds with deterministic unions', () => {
+  assert.deepEqual(normalizeMute([{ start: 2, end: 3 }, { start: 0, end: 1 },
+    { start: 1, end: 2.2 }, { start: 2.1, end: 3 }, { start: 4.32, end: 5 }], 5),
+  [{ start: 0, end: 3 }, { start: 4.32, end: 5 }]);
+  for (const [start, end] of [[NaN, 1], [-1, 2], [0, Infinity], [3, 3], [1, 0], [2, 2.00000001], [3, 5.01]]) {
+    assert.throws(() => normalizeMute([{ start, end }], 5));
+  }
+  assert.throws(() => normalizeMute(Array(21).fill({ start: 0, end: 1 }), 5));
+});
+
+test('stereo gate is sample-accurate, including first and last samples, before AAC encoding', context => {
+  const filter = sourceAudioFilter([{ start: 0, end: 0.001 }, { start: 0.123, end: 0.789 }, { start: 0.999, end: 1 }]);
+  const result = spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'aevalsrc=0.25|-0.5:s=48000:d=1',
+    '-af', filter, '-f', 'f32le', 'pipe:1']);
+  if ((result.error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') {
+    context.skip('Native FFmpeg unavailable; run the browser/WASM fixture.'); return;
+  }
+  assert.equal(result.status, 0, result.stderr.toString());
+  assert.equal(result.stdout.length, 48000 * 8);
+  for (let n = 0; n < 48000; n++) {
+    const gated = n < 48 || (n >= 5904 && n < 37872) || n >= 47952;
+    assert.equal(result.stdout.readFloatLE(8 * n), gated ? 0 : 0.25);
+    assert.equal(result.stdout.readFloatLE(8 * n + 4), gated ? 0 : -0.5);
+  }
+});
+
+test('pending masks cannot export old audio; re-cuts, undo and replacement use the correct mask', async () => {
+  const { controller: c } = harness();
+  await select(c);
+  const mask = [{ start: 4, end: 6 }];
+  c.setMute(mask);
+  await c.cut(command(c, 'mute-alone'));
+  const originalMute = c.createDownload();
+  assert.equal(originalMute?.fileName, 'fixture-muted.mp4');
+  assert.deepEqual(c.getSnapshot().segments, []);
+  c.setMute([{ start: NaN, end: 6 }]);
+  await c.cut(command(c, 'invalid'));
+  assert.match(c.getSnapshot().error!, /mute range/);
+  assert.equal(c.createDownload(), null);
+  c.setMute(mask);
+  assert.equal(c.createDownload()?.blob, originalMute?.blob);
+  c.setSegments([{ start: 30, end: 35 }]);
+  await c.cut(command(c, 'recut'));
+  assert.equal(c.getOperationStatus('recut'), 'completed');
+  assert.deepEqual(c.getSnapshot().mute, mask);
+  c.setMute('all');
+  await c.cut(command(c, 'mute-all'));
+  assert.ok(c.undo(command(c, 'undo-mute')));
+  assert.deepEqual(c.getSnapshot().mute, mask);
+  await select(c, file('new.mp4'));
+  assert.deepEqual(c.getSnapshot().mute, []);
+  assert.equal(c.createDownload(), null);
+  c.dispose();
 });

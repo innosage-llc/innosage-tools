@@ -2,8 +2,9 @@
 
 Video Scissors inspects and processes a user-selected MP4 entirely in the
 browser. The source is never modified. Clip intervals remain relative to the
-original source and are concatenated in the listed order. Every MP4 output is
-re-encoded as H.264/AAC; it is not lossless. The page does not send media to an
+original source and are concatenated in the listed order. Cuts re-encode H.264/AAC.
+Audio-only edits copy the primary video packets and encode modified audio as
+AAC, which is lossy. The page does not send media to an
 API, account, storage service, analytics endpoint, or third-party CDN. The only
 runtime fetches are same-origin requests for the local FFmpeg JavaScript and
 compressed WebAssembly assets.
@@ -11,11 +12,36 @@ compressed WebAssembly assets.
 PNG frame capture is also browser-local and independent of MP4 editing history.
 See [frame export, timing and MCP-D qualification](video-scissors-frames.md).
 
+## Muting audio
+
+- In **Audio** choose **Mute all** or **Mute ranges**. Leave Clip Segments empty
+  for the full source or specify which clips to keep. Choose **Apply mute** or
+  **Cut & mute**, play the rendered preview, then **Download MP4**. Unapplied
+  masks disable download. **Keep audio** and re-render to restore source audio;
+  Undo returns to the previous completed mask, clip plan and exact output.
+- Up to 20 source-second intervals, start inclusive and end exclusive, rounded
+  to microseconds. Overlap and adjacency coalesce. The mask runs after audio
+  timestamp alignment and before clipping; repeated clips inherit it. AAC
+  encoding can soften edges; leave margin when removing sensitive words.
+  The primary video and first AAC stream are used, not alternate tracks.
+- With a matching MCP-D Worker only: check `tools/list` for `mute`, then
+  `getproject` for generation, version and audioMode. Missing or pending mode
+  means do not submit. Example arguments, replacing the version fields:
+  `{"operationId":"mute-1","generation":1,"version":1,"ranges":[{"start":1.25,"end":3}]}`.
+  Use `"ranges":"all"` for complete silence. Agent requests add to existing
+  silence, never restore it implicitly. Check `status` until completed; the user
+  previews and downloads locally. Audio mode is shared, not local mask values.
+  Old tool catalogs and the ordinary static site do not provide agent control.
+- Reproduce: after build, run `npm --prefix workers/video-scissors-mcp run test:d:browser`.
+  The synthetic local Worker/Chrome fixture checks consent, discovery, queue,
+  control-only transport, FFmpeg.wasm renders, decoded PCM, unchanged video
+  packet hashes (audio-only), undo, and revocation. This is not live deployment.
+
 ## Experimental #346 control boundary (local candidate only)
 
 The separate Worker candidate can serve this same export and capability-enable
 Gemini-authored connection/consent UI. Ordinary Pages has no such capability and
-keeps local Cut/Undo usable. Only this opt-in candidate sends bounded same-origin
+keeps local Cut/Mute/Undo usable. Only this opt-in candidate sends bounded same-origin
 control/auth metadata; never filenames, media, blob URLs or output bytes. This is
 not a zero-HTTP-body or zero-platform-telemetry claim. See
 [the Worker contract](../../workers/video-scissors-mcp/README.md) for exact scopes,
@@ -31,8 +57,8 @@ Browser-playable MP4s within 4096 × 4096 may be used for **Frame-only** PNG
 extraction; see the frame export runbook above. They never qualify for Cut on
 browser metadata alone.
 
-For MP4 Cut, sources must contain H.264 video and AAC audio. Video must have at most 1,920 × 1,080 pixels
-and 30 frames per second. Each plan contains 1–20 ordered clips, every range is
+For MP4 Cut or Mute, sources must contain H.264 video and AAC audio. Video must have at most 1,920 × 1,080 pixels
+and 30 frames per second. Each cut plan contains 1–20 ordered clips, every range is
 finite, positive, and within the original duration, and the combined output is
 at most 300 seconds. Metadata is read from FFmpeg's input log; the file suffix
 and browser MIME type are not treated as proof of its container or codecs.
@@ -48,7 +74,7 @@ stream or picture cannot rescue an unsupported real primary.
 
 The page retains the selected source and at most the current and immediately
 previous generated outputs in memory. Undo has exactly one level: it applies
-only to the latest completed cut and restores its previous plan and preview.
+only to the latest completed edit and restores its previous plan and preview.
 The first cut can be undone to the original; after two cuts, Undo restores the
 first output and cannot step back again. Each completion replaces the Undo
 snapshot and releases older output references. Accepted operation IDs remain

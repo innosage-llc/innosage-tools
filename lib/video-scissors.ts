@@ -1,3 +1,4 @@
+import { normalizeMute, sourceAudioFilter, type AudioMute } from './video-scissors-audio.ts';
 import { isCoverPresetId, TITLE_CARD_SECONDS, type CoverPresetId } from './video-scissors-covers.ts';
 
 export const VIDEO_SCISSORS_LIMITS = {
@@ -17,22 +18,27 @@ export interface VideoClip {
   end: number;
 }
 
-export function videoScissorsFilter(clips: VideoClip[]): string {
+export function videoScissorsFilter(clips: VideoClip[], mute: AudioMute = []): string {
   const parts: string[] = [];
+  const muted = mute === 'all' || mute.length > 0;
+  // Mask source samples once. Repeated/reordered clips then inherit the
+  // same silences without cutting video or shifting the source clock.
+  if (muted) parts.push(`[0:a:0]${sourceAudioFilter(mute)},asplit=${clips.length}${clips.map((_, i) => `[m${i}]`).join('')}`);
   clips.forEach((clip, index) => {
     const start = clip.start.toFixed(6);
     const end = clip.end.toFixed(6);
     // Subtract the requested boundary, not the first video frame's PTS.
     parts.push(`[0:V:0]trim=start=${start}:end=${end},setpts=PTS-${start}/TB[v${index}]`);
     // Materialize the input audio origin and trailing silence before slicing.
-    parts.push(`[0:a:0]aresample=async=1:first_pts=0,apad,atrim=start=${start}:end=${end},asetpts=PTS-STARTPTS[a${index}]`);
+    const audio = muted ? `[m${index}]` : `[0:a:0]${sourceAudioFilter([])},`;
+    parts.push(`${audio}apad,atrim=start=${start}:end=${end},asetpts=PTS-STARTPTS[a${index}]`);
   });
   parts.push(`${clips.map((_, index) => `[v${index}][a${index}]`).join('')}concat=n=${clips.length}:v=1:a=1[outv][outa]`);
   return parts.join(';');
 }
 
-export function videoScissorsCoverFilter(clips: VideoClip[], width: number, height: number): string {
-  const footage = videoScissorsFilter(clips).replace('[outv][outa]', '[footv][foota]');
+export function videoScissorsCoverFilter(clips: VideoClip[], width: number, height: number, mute: AudioMute = []): string {
+  const footage = videoScissorsFilter(clips, mute).replace('[outv][outa]', '[footv][foota]');
   return [footage,
     `[1:v]trim=duration=${TITLE_CARD_SECONDS},setpts=PTS-STARTPTS,setsar=1,format=yuv420p[cardv]`,
     `anullsrc=r=48000:cl=stereo,atrim=duration=${TITLE_CARD_SECONDS},asetpts=PTS-STARTPTS[carda]`,
@@ -111,6 +117,8 @@ export interface VideoScissorsSnapshot {
   originalUrl: string | null;
   previewUrl: string | null;
   segments: VideoClip[];
+  mute: AudioMute;
+  audioPending: boolean;
   busy: boolean;
   progress: number;
   status: string;
@@ -139,6 +147,7 @@ export interface VideoScissorsRenderer {
     signal: AbortSignal,
     onProgress: (progress: number) => void,
     cover?: { presetId: CoverPresetId; metadata: VideoMetadata },
+    mute?: AudioMute,
   ): Promise<Blob>;
 }
 
@@ -209,6 +218,7 @@ export function validateVideoClips(clips: VideoClip[], duration: number): void {
 }
 
 interface StableView {
+  mute: AudioMute;
   segments: VideoClip[];
   previewUrl: string | null;
   outputBlob: Blob | null;
@@ -246,6 +256,8 @@ export class VideoScissorsController {
     originalUrl: null,
     previewUrl: null,
     segments: [],
+    mute: [],
+    audioPending: false,
     busy: false,
     progress: 0,
     status: '',
@@ -259,6 +271,7 @@ export class VideoScissorsController {
   private active: ActiveOperation | null = null;
   private outputBlob: Blob | null = null;
   private frameBlob: Blob | null = null;
+  private latestMute: AudioMute = [];
   private latestCompletedPlan: VideoClip[] = [];
   private disposed = false;
 
@@ -294,6 +307,7 @@ export class VideoScissorsController {
     this.metadata = null;
     this.outputBlob = null;
     this.latestCompletedPlan = [];
+    this.latestMute = [];
     this.snapshot = {
       frameOnly: false,
       canCut: false,
@@ -306,6 +320,8 @@ export class VideoScissorsController {
       originalUrl: this.makeUrl(file),
       previewUrl: null,
       segments: [],
+      mute: [],
+      audioPending: false,
       busy: true,
       progress: 0,
       status: 'Checking local video…',
@@ -329,6 +345,22 @@ export class VideoScissorsController {
     this.snapshot = { ...this.snapshot, version: this.snapshot.version + 1, segments: segments.map((clip) => ({ ...clip })), error: null, status: '' };
     this.publish();
     return true;
+  }
+
+  setMute(mute: AudioMute, sourceGeneration = this.snapshot.sourceGeneration): boolean {
+    if (this.disposed || this.snapshot.busy || !this.snapshot.canCut || sourceGeneration !== this.snapshot.sourceGeneration) return false;
+    const audioPending = JSON.stringify(mute) !== JSON.stringify(this.latestMute);
+    this.snapshot = { ...this.snapshot, version: this.snapshot.version + 1, mute, audioPending, error: null, status: '' };
+    this.publish();
+    return true;
+  }
+
+  // Remote edits can add silence, not accidentally restore a previously
+  // muted word. Only a completed render commits the new mask.
+  mute(command: VideoScissorsCommand, ranges: AudioMute, canComplete: () => boolean): Promise<void> {
+    const current = this.snapshot.mute;
+    const plan = current === 'all' || ranges === 'all' ? 'all' : [...current, ...ranges];
+    return this.renderPlan(command, this.snapshot.segments, this.snapshot.coverPresetId, plan, canComplete);
   }
 
   cut(command: VideoScissorsCommand): Promise<void> {
@@ -392,31 +424,40 @@ export class VideoScissorsController {
     return this.renderPlan(command, clips, presetId);
   }
 
-  private renderPlan(command: VideoScissorsCommand, plan: VideoClip[], presetId: CoverPresetId | null): Promise<void> {
+  private renderPlan(command: VideoScissorsCommand, plan: VideoClip[], presetId: CoverPresetId | null,
+    mute = this.snapshot.mute, canComplete = () => true): Promise<void> {
     const existing = this.commandResults.get(command.operationId) as Promise<void> | undefined;
     if (existing) return existing;
     if (this.acceptedIds.has(command.operationId)) return Promise.resolve();
     if (!this.isCurrent(command) || !this.source || !this.metadata || this.snapshot.busy) return Promise.resolve();
-    if (!this.validateCutPlan(plan, presetId)) return Promise.resolve();
+    if (!this.validateCutPlan(plan, presetId, mute)) return Promise.resolve();
+    const normalized = normalizeMute(mute, this.snapshot.duration);
     const source = this.source;
     this.acceptedIds.add(command.operationId);
     const generation = this.snapshot.sourceGeneration;
     const clips = plan.map((clip) => ({ ...clip }));
-    const before: StableView = { segments: this.latestCompletedPlan.map((clip) => ({ ...clip })), previewUrl: this.snapshot.previewUrl, outputBlob: this.outputBlob, coverPresetId: this.snapshot.coverPresetId };
+    const before: StableView = { mute: this.latestMute, segments: this.latestCompletedPlan.map((clip) => ({ ...clip })), previewUrl: this.snapshot.previewUrl, outputBlob: this.outputBlob, coverPresetId: this.snapshot.coverPresetId };
     const abort = new AbortController();
     this.active = { id: command.operationId, kind: 'cut', sourceGeneration: generation, abort };
     this.operationStatuses.set(command.operationId, 'running');
     this.snapshot = { ...this.snapshot, version: this.snapshot.version + 1, busy: true, progress: 0, status: 'Preparing local video…', error: null };
     this.publish();
-    const task = this.renderCut(command.operationId, generation, source, clips, before, abort, presetId);
+    const task = this.renderCut(command.operationId, generation, source, clips, before, abort, presetId, normalized, canComplete);
     this.rememberCommand(command.operationId, task);
     return task;
   }
 
-  validateCutPlan(clips: VideoClip[], presetId = this.snapshot.coverPresetId): boolean {
+  validateCutPlan(clips: VideoClip[], presetId = this.snapshot.coverPresetId, mute = this.snapshot.mute): boolean {
     try {
       if (!this.snapshot.canCut) throw new Error(FRAME_ONLY_MESSAGE);
-      validateVideoClips(clips, this.snapshot.duration);
+      const ranges = normalizeMute(mute, this.snapshot.duration);
+      const audioOnly = !clips.length && !presetId && (ranges === 'all' || ranges.length || this.snapshot.audioPending);
+      if (!audioOnly) validateVideoClips(clips, this.snapshot.duration);
+      if (clips.length && ranges !== 'all' && ranges.some(range =>
+        !(this.latestMute !== 'all' && this.latestMute.some(old => old.start === range.start && old.end === range.end)) &&
+        !clips.some(clip => clip.start < range.end && clip.end > range.start))) {
+        throw new Error('Each mute range must overlap a clip you are keeping. Use original video seconds.');
+      }
       if (presetId && clips.reduce((total, clip) => total + clip.end - clip.start, TITLE_CARD_SECONDS) > VIDEO_SCISSORS_LIMITS.maxOutputSeconds) {
         throw new Error('The title card and clips together cannot exceed 300 seconds. Shorten the clip plan.');
       }
@@ -443,11 +484,14 @@ export class VideoScissorsController {
     this.completed = null;
     if (this.snapshot.previewUrl && this.snapshot.previewUrl !== latest.previewUrl) this.revokeUrl(this.snapshot.previewUrl);
     this.outputBlob = latest.outputBlob;
+    this.latestMute = latest.mute;
     this.latestCompletedPlan = latest.segments.map((clip) => ({ ...clip }));
     this.snapshot = {
       ...this.snapshot,
       version: this.snapshot.version + 1,
       segments: latest.segments.map((clip) => ({ ...clip })),
+      mute: latest.mute,
+      audioPending: false,
       previewUrl: latest.previewUrl,
       coverPresetId: latest.coverPresetId,
       canUndo: false,
@@ -462,9 +506,10 @@ export class VideoScissorsController {
   }
 
   createDownload(): { blob: Blob; fileName: string } | null {
-    if (!this.outputBlob || !this.snapshot.hasOutput) return null;
+    if (!this.outputBlob || !this.snapshot.hasOutput || this.snapshot.audioPending) return null;
     const baseName = (this.snapshot.fileName ?? 'video').replace(/\.mp4$/i, '') || 'video';
-    return { blob: this.outputBlob, fileName: `${baseName}-cut.mp4` };
+    const suffix = this.latestMute === 'all' || this.latestMute.length ? 'muted' : 'cut';
+    return { blob: this.outputBlob, fileName: `${baseName}-${suffix}.mp4` };
   }
 
   dispose(): void {
@@ -525,17 +570,19 @@ export class VideoScissorsController {
     }
   }
 
-  private async renderCut(id: string, generation: number, source: File, clips: VideoClip[], before: StableView, abort: AbortController, presetId: CoverPresetId | null): Promise<void> {
+  private async renderCut(id: string, generation: number, source: File, clips: VideoClip[], before: StableView, abort: AbortController,
+    presetId: CoverPresetId | null, mute: AudioMute, canComplete: () => boolean): Promise<void> {
     try {
       const output = await this.renderer.render(source, clips, abort.signal, (progress) => {
         if (!this.isActive(id, generation) || !Number.isFinite(progress)) return;
         this.snapshot = { ...this.snapshot, progress: Math.max(0, Math.min(99, Math.round(progress))) };
         this.publish();
-      }, presetId ? { presetId, metadata: this.metadata! } : undefined);
+      }, presetId ? { presetId, metadata: this.metadata! } : undefined, mute);
       if (!this.isActive(id, generation) || abort.signal.aborted) {
         if (this.operationStatuses.get(id) === 'running') this.operationStatuses.set(id, 'stale');
         return;
       }
+      if (!canComplete()) { this.cancel(); return; }
       if (!output.size) throw new Error('The video processor returned an empty output.');
       const url = this.makeUrl(output);
       if (this.snapshot.previewUrl && this.snapshot.previewUrl !== before.previewUrl) this.revokeUrl(this.snapshot.previewUrl);
@@ -543,10 +590,16 @@ export class VideoScissorsController {
       if (this.completed?.previewUrl && this.completed.previewUrl !== before.previewUrl) this.revokeUrl(this.completed.previewUrl);
       this.completed = before;
       this.outputBlob = output;
+      this.latestMute = mute;
       this.latestCompletedPlan = clips.map((clip) => ({ ...clip }));
       this.active = null;
       this.operationStatuses.set(id, 'completed');
-      this.snapshot = { ...this.snapshot, version: this.snapshot.version + 1, segments: clips, coverPresetId: presetId, previewUrl: url, hasOutput: true, busy: false, progress: 100, status: presetId ? 'Title card complete. Download your MP4 below.' : 'Cut complete. Your original video is unchanged.', error: null, canUndo: true };
+      const status = mute === 'all' ? 'All audio muted. Preview or download your MP4.'
+        : mute.length ? 'Selected ranges muted. Preview or download your MP4.'
+        : !clips.length ? 'Original audio restored.'
+        : presetId ? 'Title card complete. Download your MP4 below.' : 'Cut complete. Your original video is unchanged.';
+      this.snapshot = { ...this.snapshot, version: this.snapshot.version + 1, segments: clips, mute, audioPending: false,
+        coverPresetId: presetId, previewUrl: url, hasOutput: true, busy: false, progress: 100, status, error: null, canUndo: true };
       this.publish();
     } catch (error) {
       if (!this.isActive(id, generation)) {
