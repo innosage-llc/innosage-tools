@@ -18,7 +18,7 @@ if (!stdin.isTTY) {
 // prepare-sidesend.py replaces this one literal in production packages.
 const site = 'staging';
 const entry = siteConfig(site).origin + '/tools/sidesend';
-console.log('SideSend · 桌边传 LAN 房主 v0.3.5' + (site === 'staging' ? '（测试）' : ''));
+console.log('SideSend · 桌边传 LAN 房主 v0.3.7' + (site === 'staging' ? '（测试）' : ''));
 const link = pickLanLink(networkInterfaces(), process.platform);
 if (link.issue) {
   console.error(link.issue === 'ambiguous' ? '发现多个可用网络接口，未自动开房。请用只有一个局域网接口的房主电脑。'

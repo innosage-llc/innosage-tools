@@ -1,6 +1,65 @@
 # SideSend — LAN host staging pilot
 
-## v0.3.6 candidate: nearby LAN file transfer with temporary reconnect
+## v0.3.7 candidate: receive directly into a chosen file
+
+Use the launcher linked from the staging page for a staging room. Public and
+staging launchers accept different web origins. A v0.3.6 host cannot serve this
+new transfer protocol: stop the old launcher and start the matching v0.3.7
+download. Mac: unzip and run the launcher; Windows: one .cmd. Both require
+Node.js 22+ but no npm install. Do not bypass browser or OS protections.
+
+1. On the same **trusted LAN**, keep the launcher running and both browsers in
+   the foreground. On each device open SideSend and click **加入本地房间**. The
+   host laptop can also send/receive by joining in its browser. If nearby
+   discovery fails, use the host's short LAN address or pinned invitation.
+   Compare the temporary device codes in person: they do not prove identity.
+2. Click **选择文件** beside the intended recipient. Choose one file, not a
+   folder. SideSend has no fixed per-file size cap; this is **not** a promise
+   that every file can finish. Check free space and allow time for both LAN and
+   disk I/O before the room's 30-minute expiry (from host startup, not from
+   joining or offering). Ask the host to open a fresh room before offering a
+   large file if the current one is close to expiry. Transfers need an active
+   host, a live room and both pages; they do not resume from partial data.
+3. The offer shows only the sender alias and byte count. Choose **拒绝**, or
+   **接收并选择保存位置** to choose a local file. Because the original name is
+   not sent before acceptance, the dialog suggests `SideSend-received.bin`;
+   agree the name/extension with the sender and enter it in the dialog. The
+   sender’s sanitized filename is shown only after acceptance, separately from
+   the chosen saved filename if different.
+   Canceling the picker does not accept an offer or start file-content transfer.
+   If this browser cannot choose a file for writing, there is no Accept button
+   and no temporary download fallback. Rejoin in a supported desktop Chrome or
+   Edge, then ask for a new offer.
+4. Once the destination is writable, the sender encrypts and streams chunks.
+   The trusted host forwards bounded ciphertext through RAM, not disk or a
+   cloud service. The receiver writes and hashes incrementally. Only matching
+   length and digest allow the receiver to finish the write. Wait for
+   **已校验并保存到所选位置**; no second download is necessary. If the file
+   was saved but the sender's notification could not be confirmed, check the
+   named file and tell the sender before retrying. The sender may separately see
+   an unknown delivery outcome if the final save receipt is missing after the
+   trailer was sent. Ask the receiver to check their selected file before
+   offering it again; the lack of a receipt does not prove failure. A failed or canceled transfer
+   before commit does not replace an existing file's contents. Some OS/browser
+   combinations may leave an empty newly selected file.
+5. A temporary loss pauses new offers for up to 12 seconds while the room
+   reconnects; an unfinished transfer must be sent again. Once local commit
+   starts it cannot be canceled. A saved file stays on disk after the room
+   closes or the page is reloaded. Do not confuse the on-screen session record
+   with a file listing.
+
+**Staging checks, not verification claims:** verify package hashes, older host
+rejection, no file payload on reject or picker cancellation, no Accept on an
+unsupported receiver, and one >64 MiB synthetic file saved under the chosen
+name with matching SHA-256. Exercise slow writes, failure before commit,
+a canceled transfer and a lost acknowledgement after close; check the actual
+selected path and the receiver/sender states. Compare previously existing file
+contents on abort. Report test-adapter, real browser/OS picker and physical
+two-device results separately. Do not claim Windows or iPhone acceptance based
+on emulated user agents. For “D1,” check the launcher, site, LAN and normal
+browser local-network permission; do not disable safeguards.
+
+## Historical v0.3.6 candidate: nearby LAN file transfer with temporary reconnect
 
 Use the staging launcher advertised by `/tools/sidesend` for staging. The
 production page on the dedicated Tools origin advertises separate public
@@ -54,7 +113,7 @@ iPhone, or publisher approval from an isolated browser test.
 ## Historical receipts for earlier staging builds
 
 The sections below describe earlier builds and their original diagnostics, not
-the current v0.3.6 flow. The legacy extension, cloud match route and WebRTC-only
+the current v0.3.7 flow. The legacy extension, cloud match route and WebRTC-only
 steps are no longer active in the candidate UI.
 
 ## v0.3.1 candidate: passive room diagnostics

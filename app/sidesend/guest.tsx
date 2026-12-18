@@ -30,7 +30,7 @@ type Site = "staging" | "production";
 
 function Install({ site }: { site: Site }) {
   const platform = useSyncExternalStore(subscribePlatform, clientPlatform, serverPlatform);
-  const suffix = site === "production" ? "-prod-0.3.6" : "-0.3.6";
+  const suffix = site === "production" ? "-prod-0.3.7" : "-0.3.7";
   const windowsScript = "sidesend-host" + suffix + ".cmd";
   const downloads = [
     { os: "mac", name: "macOS ZIP", href: "/tools/sidesend-lan-mac" + suffix + ".zip" },
@@ -40,8 +40,8 @@ function Install({ site }: { site: Site }) {
   return (
     <section className={s.install}>
       <h2><Laptop size={22} aria-hidden />{platform === "mobile" ? "开房需要一台电脑" : "在电脑上开房间"}</h2>
-      {platform === "mobile" ? <p>手机无需安装，只负责加入。请在同一 Wi-Fi 下，用 Mac 或 Windows 电脑打开本页下载房主脚本。手机能否加入取决于浏览器和网络；iPhone 真机尚未验证。</p> : <>
-        <p>房主脚本 · v0.3.6 · 无需安装扩展，不需要 npm install</p>
+      {platform === "mobile" ? <p>手机无需安装，只负责加入。请在同一 Wi-Fi 下，用 Mac 或 Windows 电脑打开本页下载房主脚本。手机能否加入取决于浏览器和网络；不支持选择保存位置的浏览器只能发送，不能接收。iPhone 真机尚未验证。</p> : <>
+        <p>房主脚本 · v0.3.7 · 无需安装扩展，不需要 npm install</p>
         <div className={s.actions}>
           {downloads.map(item =>
             <a key={item.os} data-testid={"lan-host-" + item.os} className={s.button} download href={item.href}>
@@ -66,7 +66,7 @@ function Help() {
     <details className={s.help}>
       <summary>找不到房间或设备？</summary>
       <p>确认房主脚本仍在运行，所有设备连的是同一个可信网络。访客 Wi-Fi、VPN 或网络隔离可能阻止发现。请先用桌面 Chrome 试用；如浏览器提示本地网络访问，确认是本站再允许。没有权限提示也不代表已经连接。自动发现找不到时，可以请房主发一条新的邀请链接。</p>
-      <p>已加入但看不到对方？请确认对方也加入了同一个房间，并保持双方网页和房主脚本打开。连接短暂中断时，网页会尝试重连，已校验的文件仍可保存。房间关闭或过期后，需要房主重新开房。</p>
+      <p>已加入但看不到对方？请确认对方也加入了同一个房间，并保持双方网页和房主脚本打开。连接短暂中断时，网页会尝试重连，已经保存的文件不受影响。房间关闭或过期后，需要房主重新开房。大文件能否传完取决于网络速度、剩余磁盘空间和房间剩余时间；中断后不会自动续传。</p>
     </details>
   );
 }
@@ -118,8 +118,8 @@ function LanGuest({ site }: { site: Site }) {
   const forwardView = state?.forward?.view;
   const deviceCount = forwardView?.peers.length ?? 0;
   const relayProtect = forwardView?.transfers.some(transfer =>
-    ["offered", "waiting", "sending", "receiving"].includes(transfer.status) ||
-    (transfer.status === "received" && transfer.url?.startsWith("blob:"))) ?? false;
+    ["offered", "choosing", "waiting", "sending", "receiving", "committing"].includes(transfer.status)) ?? false;
+  const committing = forwardView?.transfers.some(transfer => transfer.status === "committing") ?? false;
   const available = phase === "idle" || phase === "closed";
   const awake = useScreenAwake(inRoom && (deviceCount > 0 || relayProtect));
 
@@ -223,7 +223,8 @@ function LanGuest({ site }: { site: Site }) {
   }, [relayProtect]);
 
   function leave() {
-    if (relayProtect && !window.confirm("离开将中止传输并清除临时文件。请先确认文件已保存。确定离开？")) return false;
+    if (committing) return false;
+    if (relayProtect && !window.confirm("离开将中止尚未完成的传输。已保存的文件不受影响。确定离开？")) return false;
     shutdown();
     setState(null);
     setPreview(null);
@@ -320,7 +321,7 @@ function LanGuest({ site }: { site: Site }) {
               : <p>打开此页不会连接房间。请勿转发此链接。</p>}
           </> : <p role="status" className={s.notice}>{preview.error}</p>}
           <div className={s.actions}>
-            {"invitation" in preview && <button data-testid="invite-join" className={s.primary} onClick={() => void joinInvitation(preview.invitation)}>
+            {"invitation" in preview && <button data-testid="invite-join" className={s.primary} disabled={committing} onClick={() => void joinInvitation(preview.invitation)}>
               {short ? "加入本地房间" : "加入邀请的房间"}<ArrowRight size={17} aria-hidden />
             </button>}
             <button data-testid="invite-dismiss" onClick={() => { setPreview(null); if (state?.phase !== "closed") setState(null); }}>返回自动发现</button>
@@ -330,13 +331,13 @@ function LanGuest({ site }: { site: Site }) {
         <>
           <div className={s.line}>
             <h2><Wifi aria-hidden size={20} /><span data-testid="room">{state?.room}</span></h2>
-            <button data-testid="leave" onClick={leave}>退出房间</button>
+            <button data-testid="leave" disabled={committing} onClick={leave}>退出房间</button>
           </div>
           <p>本机：<strong data-testid="self">{state?.self}</strong>{!reconnecting && (" · 附近设备 " + deviceCount + " 台")}</p>
           {reconnecting && <p className={s.notice} data-testid="sidesend-reconnecting" role="status">
-            本地连接已中断，正在重连（最多 12 秒）。暂不能发送或接收新文件，已校验的文件仍可保存。
+            本地连接已中断，正在重连（最多 12 秒）。暂不能发送或接收新文件，已经保存的文件不受影响。
           </p>}
-          <p className={s.muted}>{awake ? "已保持亮屏。" : "请保持亮屏。"}传输时不要切到后台。请及时保存文件，离开、刷新或清除临时副本后将无法下载。</p>
+          <p className={s.muted}>{awake ? "已保持亮屏。" : "请保持亮屏。"}传输时请勿关闭或刷新网页，也不要切到后台。</p>
           {!reconnecting && state?.hostShare && <GuestSharePanel {...state.hostShare} />}
           {!reconnecting && deviceCount === 0 && <div className={s.empty}>
             <Radio size={22} aria-hidden />
@@ -360,7 +361,7 @@ function LanGuest({ site }: { site: Site }) {
               : phase === "closed" ? "连接已结束" : "和身边的人互传文件"}
           </h2>
           {available ? <>
-            <p>一台电脑开房，同一 Wi-Fi 上的设备点击加入。每个文件最多 64 MiB。</p>
+            <p>一台电脑开房，同一 Wi-Fi 上的设备点击加入。一次选择一个文件。接收方先选保存位置，校验通过后文件直接存到那里。</p>
             <div className={s.privacy}>
               <LockKeyhole size={16} aria-hidden />
               <p>点击后只联系本地房间并加密交换连接信息。只在信任房主、收件人和当前 Wi-Fi 时使用，先和对方核对设备代号。文件经房主电脑在局域网内转发，不上传云端；每个文件仍需接收方确认。</p>
@@ -376,7 +377,7 @@ function LanGuest({ site }: { site: Site }) {
             {state?.self && <p>本机：<strong data-testid="self">{state.self}</strong></p>}
           </>}
           <div className={s.actions}>
-            {available && <button data-testid="discover" className={s.primary} onClick={discoverLan}>
+            {available && <button data-testid="discover" className={s.primary} disabled={committing} onClick={discoverLan}>
               {phase === "closed" && mode !== "invite" ? "重新加入本地房间" : "加入本地房间"}<ArrowRight size={17} aria-hidden />
             </button>}
             {!available && <button data-testid="leave" onClick={leave}>{phase === "finding" ? "停止查找" : "取消"}</button>}

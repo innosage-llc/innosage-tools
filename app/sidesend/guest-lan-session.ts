@@ -32,7 +32,7 @@ const keyChanged = "本地房间与邀请不匹配，已停止（L2）。请确�
 const linkUnavailable = "未能联系邀请中的本地房间（L3）。请检查房主是否仍开房、是否在同一可信 Wi-Fi，以及本站的本地网络权限。没有改用云端。";
 const shortUnavailable = "无法加入短地址指定的房间。请确认房主已运行当前版本、双方在同一可信 Wi-Fi，或请房主给你发邀请链接。没有改用云端。";
 type Message = Record<string, unknown>;
-const route = "host-only-v2";
+const route = "host-disk-v3";
 const recoveryLimit = 12_000;
 const reconnectFailure = "未能恢复原本地房间（D2）。已停止未完成的文件，请确认房主仍在线，再重新加入。";
 const resumed = "已恢复原本地房间。中断的文件不会自动重发。";
@@ -456,7 +456,8 @@ function connectLan(host: CryptoKey, raw: Uint8Array, publish: (state: GuestStat
         recoveryRemaining = undefined;
         lease.pong(); // An actual new authenticated command, not a cached poll.
         update({ phase: "joined", notice: resumed });
-        if (!job && (reply.t === "fwd-ready" || reply.t === "left")) dispatch(reply);
+        if (!job && (reply.t === "fwd-ready" || reply.t === "left" ||
+          (reply.t === "fwd-result" && reply.ok === true && validId(reply.id) && Object.keys(reply).length === 3))) dispatch(reply);
       } else {
         lease.pong();
         if (job) job.resolve(reply);

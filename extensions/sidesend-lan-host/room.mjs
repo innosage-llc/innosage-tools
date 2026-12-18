@@ -21,12 +21,14 @@ export function siteConfig(site) {
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const limit = 12_000;
 const forwardLimit = 136_000;
-const maxFile = 64 * 1024 * 1024;
+const legacyMaxFile = 64 * 1024 * 1024;
 const partSize = 98_304;
 const cap = 8;
 const inviteLife = 8 * 60_000;
 const pollRetryWindow = 12_000;
-const hostRoute = 'host-only-v2';
+const hostRoute = 'host-disk-v3';
+const idleLimit = 25_000;
+const diskCloseLimit = 120_000;
 const privateV4 = ip => isIPv4(ip) && /^(10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(ip);
 const is = (o, ...keys) => o && typeof o === 'object' && !Array.isArray(o) && Object.keys(o).length === keys.length && keys.every(k => Object.hasOwn(o, k));
 
@@ -179,14 +181,14 @@ export function createRoom({ sameSubnet, validateSdp, refused = () => {}, life =
     if (msg.t === 'fwd-offer' && is(msg, 't', 'key', 'bytes', 'keyShare')) {
       const pair = pairs.get(msg.key);
       const peer = otherPeer(p, pair);
-      if (!peer || !pair.forwardReady || !Number.isSafeInteger(msg.bytes) || msg.bytes < 0 || msg.bytes > maxFile) throw Error('offer');
+      if (!peer || !pair.forwardReady || !Number.isSafeInteger(msg.bytes) || msg.bytes < 0 || (!hostOnly && msg.bytes > legacyMaxFile)) throw Error('offer');
       const keyShare = publicShare(msg.keyShare);
       if (pair.transfer || transfers.size >= 4 || peer.events.length >= 24) return busy;
       const id = randomUUID();
       pair.transfer = id;
       transfers.set(id, {
         id, pair, sender: p, recipient: peer, bytes: msg.bytes,
-        count: Math.ceil(msg.bytes / partSize) + 1, next: 0, frame: null,
+        count: Math.ceil(msg.bytes / partSize) + (hostOnly ? 2 : 1), next: 0, frame: null,
         expires: performance.now() + 60_000,
       });
       push(peer, { t: 'fwd-offer', id, peer: p.id, bytes: msg.bytes, keyShare });
@@ -221,7 +223,9 @@ export function createRoom({ sameSubnet, validateSdp, refused = () => {}, life =
       }
       x.senderSecret = randomBytes(32);
       x.recipientSecret = randomBytes(32);
-      x.expires = performance.now() + 600_000;
+      // Progress (not polling) renews the data lease. Disk streaming has
+      // no independent whole-file deadline before the room itself expires.
+      x.expires = hostOnly ? start + life : performance.now() + 600_000;
       x.activity = performance.now();
       x.window = x.activity;
       x.requests = 0;
@@ -256,7 +260,16 @@ export function createRoom({ sameSubnet, validateSdp, refused = () => {}, life =
     if (wire.n >= x.count) return reply(409);
     if (pushing) {
       if (wire.n !== x.next + (x.frame ? 1 : 0)) return reply(409);
-      const length = Math.min(partSize, x.bytes - (wire.n - 1) * partSize) + 16;
+      // v3: bounded encrypted header, exact declared file bytes, then a
+      // mandatory encrypted 32-byte digest (including for zero-byte files).
+      const trailer = hostOnly && wire.n === x.count - 1;
+      const length = trailer ? 48 : Math.min(partSize, x.bytes - (wire.n - 1) * partSize) + 16;
+      if (hostOnly && x.frame) {
+        // No second decoded ciphertext buffer while waiting for a pull.
+        // Content and canonical encoding are checked on actual admission.
+        if (wire.data.length !== Math.ceil(length * 4 / 3)) return reply(400);
+        return reply(200, { t: 'wait' });
+      }
       const frame = wire.n === 0 ? decode(wire.data, 17, 1040) : decode(wire.data, length, length);
       if (x.frame) {
         frame.fill(0);
@@ -299,7 +312,11 @@ export function createRoom({ sameSubnet, validateSdp, refused = () => {}, life =
   const sweep = () => {
     const now = performance.now();
     for (const x of transfers.values()) {
-      if (!alive() || now >= x.expires || (x.activity !== undefined && now - x.activity >= 25_000)) {
+      // After the trailer has been consumed, the receiver must flush the
+      // verified bytes to disk before acknowledging delivery. A bounded grace
+      // period doesn't extend membership, room expiry, or the data lease.
+      const idle = hostOnly && x.next === x.count ? diskCloseLimit : idleLimit;
+      if (!alive() || now >= x.expires || (x.activity !== undefined && now - x.activity >= idle)) {
         finishTransfer(x, [x.sender, x.recipient]);
       }
     }
