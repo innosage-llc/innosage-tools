@@ -1,6 +1,46 @@
 # SideSend — LAN host staging pilot
 
-## v0.3.7 candidate: receive directly into a chosen file
+## v0.3.8 candidate: live sending and writing speeds
+
+Use the matching v0.3.8 launcher from the SideSend page; older launchers cannot
+join the new protocol. The save-before-send
+workflow and trusted-LAN boundaries below are unchanged. Keep the host and
+both browsers in the foreground; a room ends 30 minutes after launch.
+The previous staging baseline is PR #172, commit
+`44cdc1700788bce6831ff457880a2d58a0f1ecfc` (launcher v0.3.7, Tools v0.1.29).
+
+The v4 helper pairs a pending push and pull immediately, without fixed sleeps
+on a healthy transfer. Only one encrypted 512 KiB data frame can be waiting
+per transfer. A single frame upload ends after 3 seconds with no body bytes or
+15 seconds total. An unmatched request returns an explicit no-consumption
+wait after 1.5 seconds; an interrupted ambiguous request is not replayed.
+Waiting does not renew the transfer inactivity or room deadlines. This is a
+trusted, host-only relay: it forwards ciphertext, but it is not a defense
+against a hostile host. Browser writes, routing, and a final save receipt are
+separate from one another.
+
+Both sides display the byte count and estimated recent speed during a transfer:
+- **Sender:** counts plaintext bytes confirmed by the host after the recipient
+  advances its write stream. That is not the recipient’s final save receipt.
+- **Receiver:** counts plaintext bytes after the browser's file writer accepts
+  each write; this is not a completed file or a raw disk benchmark. Verification
+  and file commit still come after the last data block.
+
+The speed is calculated from recent completed bytes, not Wi-Fi link rate.
+Network load, per-transfer framing, encryption and disk writes all affect
+it. Short transfers may finish before there is a meaningful rate. A stall
+shows a wait message instead of the last speed, and reconnecting, finalizing
+and completed transfers don't display a live number. No extra network requests
+are made to measure speed.
+
+**Staging checks:** transfer a multi-chunk synthetic file and see nonzero
+rates and increasing byte counts on both ends, then verify exact saved bytes
+and SHA-256. Deliberately suspend receiving writes to observe an honest wait
+state, then release the writer and observe progress. An aborted, completed or
+reconnecting transfer must not show stale speed. Report simulated Chromium
+instrumentation separately from real browsers/disks over a physical LAN.
+
+## v0.3.7: receive directly into a chosen file (earlier candidate)
 
 Use the launcher linked from the staging page for a staging room. Public and
 staging launchers accept different web origins. A v0.3.6 host cannot serve this
@@ -113,7 +153,7 @@ iPhone, or publisher approval from an isolated browser test.
 ## Historical receipts for earlier staging builds
 
 The sections below describe earlier builds and their original diagnostics, not
-the current v0.3.7 flow. The legacy extension, cloud match route and WebRTC-only
+the current v0.3.8 flow. The legacy extension, cloud match route and WebRTC-only
 steps are no longer active in the candidate UI.
 
 ## v0.3.1 candidate: passive room diagnostics

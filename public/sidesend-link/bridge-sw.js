@@ -92,7 +92,8 @@ function runFrame(base) {
     }
     const hello = msg.path === 'hello';
     const forward = msg.path === 'forward';
-    const bound = forward ? 140_000 : 12_000;
+    // 512 KiB plaintext plus its GCM tag, Base64URL and the fixed JSON fields.
+    const bound = forward ? 710_000 : 12_000;
     if (msg.t !== 'request' || active.has(msg.id) ||
         (!hello && msg.path !== 'session' && !forward) ||
         (hello ? msg.body !== undefined : typeof msg.body !== 'string' || msg.body.length > bound)) return;
@@ -107,7 +108,7 @@ function runFrame(base) {
         reply = await fetch(url, {
           method: hello ? 'GET' : 'POST', mode:'cors', cache:'no-store', credentials:'omit', redirect:'error', referrerPolicy:'no-referrer',
           ...(hello ? {} : {headers:{'Content-Type':'application/json'}, body:msg.body}),
-          targetAddressSpace:'local', signal:AbortSignal.any([stop.signal,AbortSignal.timeout(hello ? 45_000 : forward ? 5500 : 5000)]),
+          targetAddressSpace:'local', signal:AbortSignal.any([stop.signal,AbortSignal.timeout(hello ? 45_000 : forward ? 20_000 : 5000)]),
         });
       } catch {
         if (!stop.signal.aborted) port.postMessage({id:msg.id,t:'network'});
@@ -120,7 +121,9 @@ function runFrame(base) {
         return;
       }
       const reader = reply.body.getReader();
-      const buffer = new Uint8Array(hello ? 512 : bound);
+      const responseLimit = hello ? 512 : bound;
+      const decoder = new TextDecoder('utf-8',{fatal:true});
+      let body = '';
       let used = 0;
       try {
         for (;;) {
@@ -132,12 +135,12 @@ function runFrame(base) {
           }
           const { value, done } = part;
           if (done) break;
-          if (value.length > buffer.length - used) throw Error('response too large');
-          buffer.set(value,used);
-          used += value.length;
+          if (value.byteLength > responseLimit - used) throw Error('response too large');
+          used += value.byteLength;
+          body += decoder.decode(value,{stream:true});
         }
       } finally { void reader.cancel().catch(()=>{}); }
-      const body = new TextDecoder('utf-8',{fatal:true}).decode(buffer.subarray(0,used));
+      body += decoder.decode();
       port.postMessage({id:msg.id,t:'response',body});
     } catch { port.postMessage({id:msg.id,t:'error'}); }
     finally { active.delete(msg.id); }

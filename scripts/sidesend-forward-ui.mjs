@@ -17,8 +17,8 @@ const pageUrl = origin + '/tools/sidesend';
 const local = 'http://sidesend.local:48862';
 const routes = new Set(['/v1/hello', '/v1/session', '/v1/forward']);
 const timeout = 12_000;
-const chunk = 96 * 1024;
-const largeSize = 64 * 1024 * 1024 + 1;
+const chunk = 512 * 1024;
+const largeSize = 128 * 1024 * 1024 + 1;
 const tinySize = chunk + 4097;
 const smoke = process.argv[2] === '--smoke';
 assert.ok(process.argv.length === 2 || (smoke && process.argv.length === 3), 'Usage: node scripts/sidesend-forward-ui.mjs [--smoke]');
@@ -65,15 +65,21 @@ function installTestDisk() {
       state.opens++;
       const write = writer.write.bind(writer), abort = writer.abort.bind(writer), close = writer.close.bind(writer);
       let holdFirstWrite = mode === 'save';
+      const writesBefore = state.writes;
       writer.write = async value => {
         const bytes = value?.byteLength ?? value?.size;
         if (!Number.isSafeInteger(bytes)) throw Error('Expected binary disk block');
         state.bytes += bytes;
         state.maxWrite = Math.max(bytes, state.maxWrite);
         state.writes++;
+        const unblocking = holdFirstWrite;
         if (holdFirstWrite) {
           holdFirstWrite = false;
           await new Promise(done => { state.continueWrite = done; });
+        }
+        if (!unblocking && mode === 'save' && state.writes - writesBefore <= 5) {
+          // Leave render opportunities to observe positive recent throughput.
+          await new Promise(done => setTimeout(done,200));
         }
         return write(value);
       };
@@ -158,6 +164,7 @@ async function makeFile(size) {
 }
 const traffic = { binary: [], requests: 0, forbidden: 0, failure: [], downloads: 0 };
 let writableReady = false;
+let tamperProgress = false, tamperedId = null;
 let dropFinishPage, droppedFinish = 0;
 let heldSender, notifyHeld, releaseHeld, cancelPage, cancelSeen = false;
 const cancelCipherBytes = 16 + Buffer.byteLength(JSON.stringify({t:'fwd-cancel',id:'0'.repeat(36)}));
@@ -250,6 +257,11 @@ async function makeGuest(role, width) {
           throw error;
         }
         const { response, bytes } = replied;
+        if (response.statusCode === 403 && sample && tamperedId === frame.id && sample.op === 'pull' && sample.n === 1) {
+          // The real host revokes this pending pull when sender rejects the
+          // tampered proof and cancels. Do not hide any other failed byte request.
+          return await route.fulfill({status:403,headers:{'access-control-allow-origin':origin}});
+        }
         assert.equal(response.statusCode, 200, 'Real local host accepted fixture request');
         inspectWire(bytes);
         if (page === cancelPage && method === 'POST' && pathname === '/v1/session' &&
@@ -282,9 +294,22 @@ async function makeGuest(role, width) {
             await waitToResume;
           }
         }
+        let browserBytes = bytes;
         if (sample) {
           const reply = JSON.parse(bytes.toString());
           sample.outcome = reply.t;
+          if (sample.outcome === 'stored') {
+            assert.equal(typeof reply.proof, 'string');
+            assert.match(reply.proof, /^[A-Za-z0-9_-]{43}$/);
+            if (tamperProgress && frame.op === 'push' && frame.n === 0) {
+              tamperedId = frame.id;
+              tamperProgress = false;
+              // A same-length, well-formed but invalid authenticator. The
+              // declared bytes remain exact, so the HMAC check is decisive.
+              reply.proof = (reply.proof.startsWith('A') ? 'B' : 'A') + reply.proof.slice(1);
+              browserBytes = Buffer.from(JSON.stringify(reply));
+            }
+          }
           if (sample.outcome === 'chunk') {
             const packed = Buffer.from(reply.data, 'base64url');
             assert.ok(packed.length <= chunk + 16, 'Bounded host response');
@@ -294,7 +319,7 @@ async function makeGuest(role, width) {
         const relevant = ['access-control-allow-origin', 'access-control-allow-methods', 'access-control-allow-headers',
           'cache-control', 'content-type', 'vary'];
         const trusted = Object.fromEntries(relevant.filter(k => typeof response.headers[k] === 'string').map(k => [k, response.headers[k]]));
-        return await route.fulfill({ status: response.statusCode, headers: trusted, body: bytes });
+        return await route.fulfill({ status: response.statusCode, headers: trusted, body: browserBytes });
       }
       if (actual === origin && pathname.startsWith('/tools/') && ['GET', 'HEAD'].includes(request.method())) {
         let file = pathname.slice('/tools/'.length);
@@ -352,7 +377,7 @@ try {
   assert.deepEqual(traffic.binary, [], 'Room membership is not permission to send');
 
   const tiny = await makeFile(tinySize);
-  const large = await makeFile(smoke ? tinySize : largeSize);
+  const large = await makeFile(smoke ? chunk * 5 + 1 : largeSize);
   async function offer(file = tiny, source = sender, target = receiver) {
     writableReady = false;
     const framesBefore = traffic.binary.length;
@@ -446,28 +471,54 @@ try {
   assert.equal((await disk()).committed, 0);
   assert.equal(await outStatus('delivered').count(), 0);
 
+  tamperProgress = true;
+  const tamperAt = traffic.binary.length;
+  await pick(await offer(), 'tampered-ack', existing);
+  await sender.getByTestId('forward-transfer').last().and(outStatus('failed')).waitFor();
+  await receiver.getByTestId('forward-offer').last().and(inStatus('failed')).waitFor();
+  assert.ok(tamperedId, 'Tampered real stored proof at the browser boundary');
+  assert.equal(traffic.binary.slice(tamperAt).some(f => f.op === 'push' && f.n > 0), false, 'No file-content push after an invalid write proof');
+  assert.equal((await disk()).committed, 0);
+  await assertDisk({size:Buffer.byteLength(originalBytes), digest:createHash('sha256').update(originalBytes).digest('hex')}, existing);
+
   const dest = 'chosen-destination.bin';
   const before = await disk(), reads = await sender.evaluate(() => window.__reads);
   const frameStart = traffic.binary.length;
   const started = performance.now();
   await pick(await offer(large), 'save', dest);
   await receiver.waitForFunction(() => !!window.__disk.continueWrite);
-  // Stop the sink until the unchanged real helper reports a full queue on
-  // frame 3: the second payload has been accepted but cannot yet be pulled.
+  // No recipient pull beyond the write that is still pending. Consequently
+  // the host and sender can hold only the one unmatched sender request n=2.
   const untilBlocked = performance.now() + 5500;
-  while (!traffic.binary.slice(frameStart).some(f => f.op === 'push' && f.n === 3 && f.outcome === 'wait')) {
-    assert.ok(performance.now() < untilBlocked, 'Expected producer backpressure from actual host');
-    await new Promise(done => setTimeout(done, 30));
+  while (!traffic.binary.slice(frameStart).some(f => f.op === 'push' && f.n === 2 && f.outcome === 'wait')) {
+    assert.ok(performance.now() < untilBlocked, 'Expected a bounded wait from an unmatched sender push');
+    await new Promise(done => setTimeout(done,30));
   }
+  const rate = (page,state) => page.locator('[data-testid=forward-speed][data-rate-state=' + state + ']');
+  await Promise.all([rate(sender,'stalled').waitFor(),rate(receiver,'stalled').waitFor()]);
+  assert.match(await sender.getByTestId('forward-progress').innerText(), /已发送 0 B/);
+  assert.match(await receiver.getByTestId('forward-progress').innerText(), /已写入 0 B/);
   const stalled = traffic.binary.slice(frameStart);
   assert.equal(stalled.some(f => f.op === 'pull' && f.n > 1), false);
-  const unconsumed = stalled.filter(f => f.outcome === 'stored' && !stalled.some(p => p.n === f.n && p.outcome === 'chunk'));
-  assert.deepEqual(unconsumed.map(f => f.n), [2], 'Exactly one stored, unpulled ciphertext frame');
+  assert.equal(stalled.some(f => f.op === 'push' && f.n > 2),false);
+  const unpaired = stalled.filter(f => f.n === 2 && f.op === 'push');
+  assert.ok(unpaired.every(f => f.outcome === 'wait' || f.outcome === null), 'No acceptance before pull');
   const stalledRead = (await sender.evaluate(() => window.__reads.bytes)) - reads.bytes;
-  assert.ok(stalledRead <= chunk * 3, 'At most first disk write, one host frame and one pending sender frame have been read');
+  assert.ok(stalledRead <= chunk * 2, 'At most first disk write plus one pending sender frame read');
   const readLead = stalledRead - chunk;
   assert.equal((await disk()).writes - before.writes, 1, 'Only one disk write outstanding');
   await receiver.evaluate(() => window.__disk.continueWrite());
+  await Promise.all([rate(sender,'live').waitFor(),rate(receiver,'live').waitFor()]);
+  for (const guest of [sender,receiver]) assert.match(await rate(guest,'live').innerText(), /\/s$/);
+  if (process.env.SIDESEND_SPEED_SCREENSHOTS) {
+    const target = resolve(process.env.SIDESEND_SPEED_SCREENSHOTS);
+    console.log('Visible transfer rates:',
+      await rate(sender,'live').innerText(), await rate(receiver,'live').innerText());
+    await Promise.all([
+      outStatus('sending').screenshot({path:join(target,'sender-rate.png')}),
+      inStatus('receiving').screenshot({path:join(target,'receiver-rate.png')}),
+    ]);
+  }
   await inStatus('received').waitFor({timeout:360_000});
   await outStatus('delivered').waitFor();
   const elapsed = Math.round(performance.now() - started);
@@ -632,13 +683,13 @@ try {
   await assertDisk(large, dest);
   assert.equal(traffic.requests, requestsAfterClose, 'Reading committed files never contacts the closed room');
   assert.equal(traffic.binary.length, framesAtClose, 'No forwarding after permanent room loss');
-  assert.deepEqual((await disk()).gestures, Array(7).fill(true));
+  assert.deepEqual((await disk()).gestures, Array(8).fill(true));
   assert.equal(traffic.downloads, 0);
   assert.equal(traffic.forbidden, 0, 'No HTTP/WebSocket outside static export or exact loopback endpoints');
   assert.deepEqual(traffic.failure, []);
   console.log('PASS SideSend exported Chromium + real loopback host: picker simulated under trusted click, native OPFS writable; reject/cancel no payload, failed commit retains existing disk contents, no resend; lost ACK preserves verified disk save;',
     smoke ? 'SMOKE (not >64 MiB);' : 'large-file regression;', large.size, 'bytes SHA-256', large.digest, 'in', total, 'single-pass chunks;', elapsed, 'ms offer-to-receipt; max write', after.maxWrite,
-    'bytes; stalled host backlog', unconsumed.length, 'frame /', unconsumed[0].bytes, 'cipher bytes; sender read lead beyond first pending disk write', readLead, 'bytes');
+    'bytes; stalled unmatched ciphertext at most one request /', unpaired[0].bytes, 'cipher bytes; sender read lead beyond first pending disk write', readLead, 'bytes');
 } catch (error) {
   if (traffic.failure.length) console.error('Fixture checks:', traffic.failure);
   throw error;

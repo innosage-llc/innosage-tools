@@ -10,7 +10,7 @@ export class LanLinkRequestError extends Error {
   }
 }
 const bridge = "/tools/sidesend-link/";
-const bridgeScript = bridge + "bridge-sw.js?v=host-only-2";
+const bridgeScript = bridge + "bridge-sw.js?v=host-disk-4";
 const framePattern = /^\/tools\/sidesend-link\/[a-f0-9]{32}\.html$/;
 const fail = "这个邀请链接无法建立本地连接。请确认房间与链接未过期、双方在同一个可信 Wi‑Fi，并回应本站的浏览器本地网络权限提示。不会改用云端。";
 
@@ -128,7 +128,7 @@ export async function openLanLinkTransport(invitation: LanJoin, outer: AbortSign
   } catch(e) { close(); throw e; }
   const request: LanLinkTransport = async (kind, body, signal, max) => new Promise((resolve,reject)=>{
     const forward = kind === "forward";
-    const limit = forward ? 140_000 : 12_000;
+    const limit = forward ? 710_000 : 12_000;
     if (closed || signal.aborted || max > limit || max < 1 || (body && body.length > limit) ||
         [...pending.values()].filter(item => item.forward === forward).length >= (forward ? 4 : 1)) return reject(new Error(fail));
     const id = ++seq;

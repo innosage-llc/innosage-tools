@@ -30,7 +30,7 @@ type Site = "staging" | "production";
 
 function Install({ site }: { site: Site }) {
   const platform = useSyncExternalStore(subscribePlatform, clientPlatform, serverPlatform);
-  const suffix = site === "production" ? "-prod-0.3.7" : "-0.3.7";
+  const suffix = site === "production" ? "-prod-0.3.8" : "-0.3.8";
   const windowsScript = "sidesend-host" + suffix + ".cmd";
   const downloads = [
     { os: "mac", name: "macOS ZIP", href: "/tools/sidesend-lan-mac" + suffix + ".zip" },
@@ -41,7 +41,7 @@ function Install({ site }: { site: Site }) {
     <section className={s.install}>
       <h2><Laptop size={22} aria-hidden />{platform === "mobile" ? "开房需要一台电脑" : "在电脑上开房间"}</h2>
       {platform === "mobile" ? <p>手机无需安装，只负责加入。请在同一 Wi-Fi 下，用 Mac 或 Windows 电脑打开本页下载房主脚本。手机能否加入取决于浏览器和网络；不支持选择保存位置的浏览器只能发送，不能接收。iPhone 真机尚未验证。</p> : <>
-        <p>房主脚本 · v0.3.7 · 无需安装扩展，不需要 npm install</p>
+        <p>房主脚本 · v0.3.8 · 无需安装扩展，不需要 npm install</p>
         <div className={s.actions}>
           {downloads.map(item =>
             <a key={item.os} data-testid={"lan-host-" + item.os} className={s.button} download href={item.href}>

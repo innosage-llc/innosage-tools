@@ -1,12 +1,14 @@
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { validId } from "@/lib/sidesend-rtc.mjs";
+import { TransferRate } from "./transfer-rate";
 import { canChooseDestination } from "../lan-share/destination";
 
 type Message = Record<string, unknown>;
 type Direction = "incoming" | "outgoing";
 type TransferStatus = "offered" | "choosing" | "committing" | "delivery-unknown" | "saved-unconfirmed" | "waiting" | "sending" | "receiving" | "received" | "delivered" | "declined" | "failed";
 export type LanForwardTransfer = {
+  speedBps?: number; lastProgressAt?: number;
   id: string; peer: string; direction: Direction; bytes: number; progress: number; status: TransferStatus; name?: string; sourceName?: string;
 };
 export type LanForwardView = {
@@ -25,16 +27,17 @@ type Job = {
   writer?: FileSystemWritableFileStream;
   receiptLost?: boolean;
   lastFrame?: boolean;
+  rate?: TransferRate;
+  lastPaint?: number;
 };
 type Command = (message: Message) => Promise<Message>;
 type ByteRequest = (message: Message, signal: AbortSignal) => Promise<Message>;
 
-const chunkBytes = 96 * 1024;
+const chunkBytes = 512 * 1024;
 const maxJobs = 24;
 const maxActive = 4;
 const maxMetadata = 1024;
-const blockPause = 250;
-const minimumRequestInterval = 110;
+
 const blockDeadline = 30_000;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -50,6 +53,8 @@ function byteCount(value: unknown): value is number {
 }
 
 function encode(bytes: Uint8Array) {
+  const modern = bytes as Uint8Array & { toBase64?(options: {alphabet: string; omitPadding: boolean}): string };
+  if (modern.toBase64) return modern.toBase64({ alphabet: "base64url", omitPadding: true });
   let binary = "";
   for (let offset = 0; offset < bytes.length; offset += 8192) {
     binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
@@ -59,7 +64,10 @@ function encode(bytes: Uint8Array) {
 
 function decode(value: unknown, min: number, max = min) {
   check(typeof value === "string" && value.length <= Math.ceil(max * 4 / 3) && /^[A-Za-z0-9_-]+$/.test(value));
-  const raw = Uint8Array.from(atob(value.replace(/-/g, "+").replace(/_/g, "/")), byte => byte.charCodeAt(0));
+  const modern = Uint8Array as typeof Uint8Array & {
+    fromBase64?(value: string, opts: { alphabet: string }): Uint8Array<ArrayBuffer>;
+  };
+  const raw = modern.fromBase64 ? modern.fromBase64(value, { alphabet: "base64url" }) : Uint8Array.from(atob(value.replace(/-/g, "+").replace(/_/g, "/")), byte => byte.charCodeAt(0));
   check(raw.length >= min && raw.length <= max && encode(raw) === value);
   return raw;
 }
@@ -92,7 +100,7 @@ async function payloadKey(view: LanForwardTransfer, own: CryptoKey, peer: unknow
     const material = await crypto.subtle.importKey("raw", secret, "HKDF", false, ["deriveKey"]);
     // Separate per-transfer keys into epochs so long streams never wrap a GCM
     // nonce or put an unbounded number of blocks under the same AES key.
-    const salt = encoder.encode("sidesend/disk/v3:" + view.id);
+    const salt = encoder.encode("sidesend/disk/v4:" + view.id);
     let epoch = -1;
     let cached: CryptoKey | undefined;
     return async (n: number) => {
@@ -111,22 +119,12 @@ async function payloadKey(view: LanForwardTransfer, own: CryptoKey, peer: unknow
 function frameCipher(view: LanForwardTransfer, sequence: number): AesGcmParams {
   const iv = new Uint8Array(12);
   new DataView(iv.buffer).setBigUint64(4, BigInt(sequence), false);
-  const additionalData = encoder.encode(["sidesend/disk/v3", view.id, view.bytes, sequence].join("\n"));
+  const additionalData = encoder.encode(["sidesend/disk/v4", view.id, view.bytes, sequence].join("\n"));
   return { name: "AES-GCM", iv, additionalData, tagLength: 128 };
 }
 
 function macKey(secret: unknown) {
-  return crypto.subtle.importKey("raw", decode(secret, 32), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-}
-
-async function pause(signal: AbortSignal, millis: number) {
-  signal.throwIfAborted();
-  await new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => { signal.removeEventListener("abort", stop); resolve(); }, millis);
-    function stop() { clearTimeout(timer); signal.removeEventListener("abort", stop); reject(new Error("stopped")); }
-    signal.addEventListener("abort", stop, { once: true });
-    if (signal.aborted) stop();
-  });
+  return crypto.subtle.importKey("raw", decode(secret, 32), { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
 }
 
 function remaining(view: LanForwardTransfer, sequence: number) {
@@ -178,7 +176,11 @@ export class LanForward {
   get view(): LanForwardView {
     return {
       peers: [...this.peers].map(([id, key]) => ({ id, key })),
-      transfers: [...this.jobs.values()].map(job => ({ ...job.view })),
+      transfers: [...this.jobs.values()].map(job => ({
+        ...job.view,
+        ...(job.rate && (job.view.status === "receiving" || job.view.status === "sending")
+          ? job.rate.snapshot(performance.now()) : {}),
+      })),
       notice: this.notice,
     };
   }
@@ -190,6 +192,20 @@ export class LanForward {
   private update(job: Job, patch: Partial<LanForwardTransfer>) {
     job.view = { ...job.view, ...patch };
     this.publish();
+  }
+
+  // Updates come from completed disk writes, or from their authenticated pull
+  // acknowledgement, never from bytes prepared, encrypted or queued. Throttle
+  // paints (not the transfer) while retaining the latest measured progress.
+  private progress(job: Job, bytes: number) {
+    if (bytes <= job.view.progress) return;
+    const now = performance.now();
+    job.rate?.note(bytes, now);
+    job.view = { ...job.view, progress: bytes };
+    if (now - (job.lastPaint ?? -Infinity) >= 100 || bytes === job.view.bytes) {
+      job.lastPaint = now;
+      this.publish();
+    }
   }
 
   private cleanup(job: Job) {
@@ -335,6 +351,7 @@ export class LanForward {
     }
     if (finished(job.view.status)) return;
     if (t === "fwd-send" && job.view.direction === "outgoing" && job.view.status === "waiting") {
+      job.rate = new TransferRate(performance.now());
       this.update(job, { status: "sending" });
       void this.send(job, message.secret, message.keyShare);
     } else if (t === "fwd-result") {
@@ -383,6 +400,7 @@ export class LanForward {
       const response = await this.command({ t: "fwd-answer", id, accept: true, keyShare: material.share });
       this.assertJob(job);
       check(response.t === "fwd-receive" && response.id === id);
+      job.rate = new TransferRate(performance.now());
       this.update(job, { status: "receiving" });
       await this.receive(job, key, response.secret, writer, handle.name);
     } catch (error) {
@@ -411,9 +429,8 @@ export class LanForward {
     const mac = encode(new Uint8Array(await crypto.subtle.sign("HMAC", secret, encoder.encode("sidesend/fwd/v1\n" + matched))));
     const frame = { id: job.view.id, op, n, data, mac };
     const started = performance.now();
-    // The helper's traffic budget counts both directions. Pace even the
-    // success path so two fast local guests cannot exhaust it on a big file.
-    await pause(job.abort.signal, minimumRequestInterval);
+    // v4 pairs authenticated requests on the LAN helper. A successful frame
+    // has no fixed sleep. Only an explicit no-consumption wait can be retried.
     while (performance.now() - started < blockDeadline) {
       this.assertJob(job);
       const reply = await this.byteRequest(frame, job.abort.signal);
@@ -422,7 +439,7 @@ export class LanForward {
         check(reply.t === (op === "push" ? "stored" : "chunk"));
         return reply;
       }
-      await pause(job.abort.signal, blockPause);
+      check(Object.keys(reply).length === 1);
     }
     throw new Error("frame-timeout");
   }
@@ -453,8 +470,16 @@ export class LanForward {
         }
         const data = await crypto.subtle.encrypt(frameCipher(job.view, n), await key(n), block);
         if (n === frames + 1) job.lastFrame = true;
-        await this.frame(job, mac, "push", n, encode(new Uint8Array(data)));
-        if (n && n <= frames) this.update(job, { progress: start + block.length });
+        const ack = await this.frame(job, mac, "push", n, encode(new Uint8Array(data)));
+        const written = Math.min(job.view.bytes, Math.max(0, n - 1) * chunkBytes);
+        // The trusted room host attests it received the recipient's authenticated
+        // pull for n, sent only after writing frames through n−1. Bind the ACK
+        // to this transfer and sequence; it is not a final save receipt.
+        check(Object.keys(ack).length === 3 && ack.written === written);
+        const claim = encoder.encode(["sidesend/fwd/v4/written", job.view.id, n, written].join("\n"));
+        check(await crypto.subtle.verify("HMAC", mac, decode(ack.proof, 32), claim));
+        this.assertJob(job);
+        this.progress(job, written);
       }
       job.file = undefined;
       job.privateKey = undefined;
@@ -488,7 +513,7 @@ export class LanForward {
       this.assertJob(job);
       checksum.update(block);
       progress += block.length;
-      this.update(job, { progress });
+      this.progress(job, progress);
     }
     const end = await this.frame(job, mac, "pull", frames + 1);
     const digest = new Uint8Array(await crypto.subtle.decrypt(frameCipher(job.view, frames + 1), await key(frames + 1), decode(end.data, 48)));

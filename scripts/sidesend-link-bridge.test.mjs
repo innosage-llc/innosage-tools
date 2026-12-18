@@ -10,6 +10,8 @@ test('one exact-address transport frame from temporary same-origin Worker; denie
   const swPath='/tools/sidesend-link/bridge-sw.js';
   const expected='http://192.168.41.21:48862/v1/hello';
   const wrong='http://192.168.41.22:48862/v1/hello';
+  const forward='http://192.168.41.21:48862/v1/forward';
+  const forwardSizes=[];
   let staticFrames=0, req=0, wrongReq=0;
   const site=createServer((q,r)=>{
     if(q.url==='/tools/sidesend'){
@@ -28,6 +30,12 @@ test('one exact-address transport frame from temporary same-origin Worker; denie
   try{
     const page=await browser.newPage({serviceWorkers:'allow'});
     await page.route(expected,route=>{req++;return route.fulfill({status:200,headers:{'Access-Control-Allow-Origin':origin,'Content-Type':'application/json'},body:'{"marker":"fixture"}'});});
+    await page.route(forward,route=>{
+      const size=route.request().postData()?.length;
+      forwardSizes.push(size);
+      return route.fulfill({status:200,headers:{'Access-Control-Allow-Origin':origin,'Content-Type':'application/json'},
+        body:'x'.repeat(size===700_000?700_000:710_001)});
+    });
     await page.route(wrong,route=>{wrongReq++;return route.abort();});
     await page.goto(origin+'/tools/sidesend');
     const r=await page.evaluate(async({swPath,wrong})=>{
@@ -42,12 +50,23 @@ test('one exact-address transport frame from temporary same-origin Worker; denie
       });
       const path=await arm();
       const frame=document.createElement('iframe');frame.src=path;frame.hidden=true;
-      const text=await new Promise((resolve,reject)=>{
+      const frames=await new Promise((resolve,reject)=>{
         const timer=setTimeout(()=>reject(Error('bridge-timeout')),7000);
         const p=new MessageChannel();
+        const result={};
         p.port1.onmessage=e=>{
-          if(e.data.t==='ready')p.port1.postMessage({t:'request',id:1,path:'hello'});
-          else{clearTimeout(timer);p.port1.close();resolve(e.data.body||'ERROR');}
+          if(e.data.t==='ready'){
+            p.port1.postMessage({t:'request',id:1,path:'hello'});
+            p.port1.postMessage({t:'request',id:2,path:'forward',body:'a'.repeat(700_000)});
+            p.port1.postMessage({t:'request',id:3,path:'forward',body:'b'.repeat(710_000)});
+            p.port1.postMessage({t:'request',id:4,path:'forward',body:'c'.repeat(710_001)});
+            return;
+          }
+          const { id,t,body }=e.data;
+          result[id]=id===1?body:{t,length:body?.length??0};
+          if(result[1]&&result[2]&&result[3]){
+            clearTimeout(timer);p.port1.close();resolve(result);
+          }
         };
         frame.onload=()=>frame.contentWindow.postMessage('sidesend-link/bind-v1',location.origin,[p.port2]);
         document.body.append(frame);
@@ -57,9 +76,11 @@ test('one exact-address transport frame from temporary same-origin Worker; denie
       replayFrame.src=path;
       await new Promise(resolve=>{replayFrame.onload=resolve;document.body.append(replayFrame);});
       const replay=await replayFrame.contentWindow.document?.title?.includes('SideSend local link');
-      return {text,policy,replay:!!replay,framePath:/^\/tools\/sidesend-link\/[a-f0-9]{32}\.html$/.test(path)};
+      return {frames,policy,replay:!!replay,framePath:/^\/tools\/sidesend-link\/[a-f0-9]{32}\.html$/.test(path)};
     },{swPath,wrong});
-    assert.deepEqual(r,{text:'{"marker":"fixture"}',policy:true,replay:false,framePath:true});
+    assert.deepEqual(r,{frames:{1:'{"marker":"fixture"}',2:{t:'response',length:700_000},3:{t:'error',length:0}},
+      policy:true,replay:false,framePath:true});
+    assert.deepEqual(forwardSizes.sort((a,b)=>a-b),[700_000,710_000],'request above 710 KB never contacted host');
     assert.equal(req,1);
     assert.equal(wrongReq,0);
     assert.equal(staticFrames,0,'opaque frame nav never needed an HTTP request to site server');

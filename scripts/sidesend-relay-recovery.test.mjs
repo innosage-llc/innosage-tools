@@ -9,7 +9,7 @@ const stage = 'https://staging.innosage-tools.pages.dev';
 const alias = 'https://tools-staging.innosage.co';
 const address = '192.168.1.20';
 const hostPort = address + ':48862';
-const mode = 'host-disk-v3';
+const mode = 'host-disk-v4';
 const stamp = seq => { const iv = Buffer.alloc(12); iv.writeUInt32BE(seq, 8); return iv; };
 const point = () => { const ecdh = createECDH('prime256v1'); ecdh.generateKeys(); return ecdh; };
 
@@ -18,10 +18,10 @@ async function fixture(action, config = {}) {
     sameSubnet: ip => ['127.0.0.1','127.0.0.2'].includes(ip), ...config });
   room.server.listen(0, '127.0.0.1');
   await once(room.server, 'listening');
-  function request(path, body, { origin = stage, host = HOST, localAddress = '127.0.0.1' } = {}) {
+  function request(path, body, { origin = stage, host = HOST, localAddress = '127.0.0.1', signal, writeBody } = {}) {
     return new Promise((resolve,reject) => {
       const req = http.request({ hostname: '127.0.0.1', localAddress, port: room.server.address().port,
-        path, method: body ? 'POST' : 'GET', headers: { Host: host, Origin: origin,
+        path, signal, method: body ? 'POST' : 'GET', headers: { Host: host, Origin: origin,
           ...(body ? {'Content-Type':'application/json'} : {}) } }, res => {
         const parts = [];
         res.on('data', p => parts.push(p));
@@ -31,7 +31,9 @@ async function fixture(action, config = {}) {
         });
       });
       req.on('error', reject);
-      req.end(body && JSON.stringify(body));
+      const payload = body && JSON.stringify(body);
+      if (writeBody) writeBody(req,payload);
+      else req.end(payload);
     });
   }
   try { await action(request, room); } finally { room.close(); }
@@ -140,7 +142,7 @@ test('poll cache expires, never refreshes member lease, and cannot return revoke
 });
 
 test('reconnect reset aborts ciphertext in flight and never replays a file mutation', async () => {
-  await fixture(async request => {
+  await fixture(async (request,room) => {
     const {a,b,key}=await paired(request);
     const offer = a.wire({t:'fwd-offer',key,bytes:1,keyShare:point().getPublicKey().toString('base64url')});
     const {id}=a.decode(await a.exchange(offer));
@@ -155,8 +157,11 @@ test('reconnect reset aborts ciphertext in flight and never replays a file mutat
     const {secret}=await a.poll();
     assert.equal((await b.exchange(accept)).status,409);
     const credential = Buffer.from(secret,'base64url');
-    assert.deepEqual((await push(credential)).body,{t:'stored'});
+    const queued = observe(room);
+    const held = push(credential);
+    await queued;
     assert.deepEqual(await b.send({t:'fwd-reset'}),{t:'fwd-reset-done'});
+    assert.equal((await held).status,403);
     assert.equal((await push(credential)).status,403);
     assert.deepEqual(await a.poll(),{t:'fwd-result',id,ok:false});
     assert.deepEqual(await b.poll(),{t:'pong'});
@@ -164,14 +169,14 @@ test('reconnect reset aborts ciphertext in flight and never replays a file mutat
   });
 });
 
-const partSize = 98_304;
+const partSize = 512 * 1024;
 const share = () => point().getPublicKey().toString('base64url');
 
-function rawFrame(request, id, op, secret, n, body = Buffer.alloc(0)) {
-  const data = body.toString('base64url');
+function rawFrame(request, id, op, secret, n, body = Buffer.alloc(0), opts) {
+  const data = typeof body === 'string' ? body : body.toString('base64url');
   const mac = createHmac('sha256', Buffer.from(secret, 'base64url'))
     .update(['sidesend/fwd/v1', id, op, String(n), data].join('\n')).digest('base64url');
-  return request('/v1/forward', { id, op, n, data, mac });
+  return request('/v1/forward', { id, op, n, data, mac }, opts);
 }
 
 async function stream(request, pair, bytes) {
@@ -186,8 +191,26 @@ async function stream(request, pair, bytes) {
   const sent = await a.poll();
   assert.equal(rec.t, 'fwd-receive');
   assert.equal(sent.t, 'fwd-send');
-  return {id, push:(n, data) => rawFrame(request,id,'push',sent.secret,n,data),
-    pull:n => rawFrame(request,id,'pull',rec.secret,n)};
+  const push = (n, data, opts) => rawFrame(request,id,'push',sent.secret,n,data,opts);
+  const pull = (n, opts) => rawFrame(request,id,'pull',rec.secret,n,'',opts);
+  async function exchange(n,frame,written=Math.min(bytes,Math.max(0,n-1)*partSize)) {
+    const [stored, chunk] = await Promise.all([push(n,frame),pull(n)]);
+    const proof = createHmac('sha256',Buffer.from(sent.secret,'base64url'))
+      .update(['sidesend/fwd/v4/written',id,String(n),String(written)].join('\n')).digest('base64url');
+    assert.deepEqual(stored.body,{t:'stored',written,proof});
+    assert.deepEqual(chunk.body,{t:'chunk',data:frame.toString('base64url')});
+  }
+  return {id,push,pull,exchange};
+}
+
+// Wait until the test request body is consumed by the real server. Waiting
+// until the immediate phase lets the handler register any long-poll first.
+function observe(room) {
+  return new Promise(resolve => {
+    room.server.once('request', (req,res) => {
+      req.once('end', () => setImmediate(resolve,{res}));
+    });
+  });
 }
 
 test('hello and authenticated ready identify the disk protocol on both supported locators', async () => {
@@ -200,10 +223,9 @@ test('large disk offers are size declarations, not memory reservations; invalid 
   await fixture(async request => {
     const pair = await paired(request);
     for (const bytes of [64 * 1024**2 + 1, 2**32 + 91, Number.MAX_SAFE_INTEGER]) {
-      const {id,push,pull} = await stream(request, pair, bytes);
-      assert.deepEqual((await push(0,Buffer.alloc(17))).body,{t:'stored'});
-      assert.equal((await pull(0)).body.t,'chunk');
-      assert.deepEqual((await push(1,Buffer.alloc(partSize + 16))).body,{t:'stored'});
+      const {id,pull,exchange} = await stream(request, pair, bytes);
+      await exchange(0,Buffer.alloc(17));
+      await exchange(1,Buffer.alloc(partSize + 16));
       assert.deepEqual(await pair.b.send({t:'fwd-cancel',id}),{t:'pong'});
       assert.deepEqual(await pair.a.poll(),{t:'fwd-result',id,ok:false});
       assert.equal((await pull(1)).status,403);
@@ -215,23 +237,21 @@ test('large disk offers are size declarations, not memory reservations; invalid 
   });
 });
 
-test('one ciphertext slot, ordered exact-size data and mandatory digest trailer; receipt follows finish', async () => {
+test('ordered rendezvous, exact canonical frames and trailer; receipt follows explicit finish', async () => {
   await fixture(async request => {
     const pair = await paired(request);
     for (const size of [0, partSize, partSize + 7]) {
-      const {id,push,pull} = await stream(request, pair, size);
+      const {id,push,pull,exchange} = await stream(request, pair, size);
       const frames = [Buffer.alloc(17), ...(size ? [Buffer.alloc(partSize+16,1)] : []),
         ...(size > partSize ? [Buffer.alloc(7+16,2)] : []), Buffer.alloc(48,3)];
       assert.equal((await push(0,Buffer.alloc(1041))).status,400);
       assert.equal((await push(0,Buffer.alloc(16))).status,400);
+      assert.equal((await push(0,Buffer.alloc(17).toString('base64url').slice(0,-1)+'B')).status,400);
       for (const [n,frame] of frames.entries()) {
-        assert.deepEqual((await pull(n)).body,{t:'wait'});
-        if (n > 0) assert.equal((await push(n,frame.subarray(1))).status,400);
-        assert.deepEqual((await push(n,frame)).body,{t:'stored'});
-        assert.equal((await push(n,frame)).status,409);
         assert.equal((await pull(n+1)).status,409);
-        if (n+1 < frames.length) assert.deepEqual((await push(n+1,frames[n+1])).body,{t:'wait'});
-        assert.deepEqual((await pull(n)).body,{t:'chunk',data:frame.toString('base64url')});
+        if (n > 0) assert.equal((await push(n,frame.subarray(1))).status,400);
+        await exchange(n,frame);
+        assert.equal((await push(n,frame)).status,409);
         assert.equal((await pull(n)).status,409);
       }
       assert.equal((await push(frames.length,Buffer.alloc(48))).status,409);
@@ -241,15 +261,50 @@ test('one ciphertext slot, ordered exact-size data and mandatory digest trailer;
       assert.equal((await pull(0)).status,403);
     }
   });
-  await fixture(async request => {
+  await fixture(async (request,room) => {
     const pair = await paired(request);
-    const {id,push,pull} = await stream(request,pair,0);
-    await push(0,Buffer.alloc(17));
-    await pull(0);
-    await push(1,Buffer.alloc(48));
-    // Queuing is not consumption; receipt must not reach the sender yet.
+    const {id,push,exchange} = await stream(request,pair,0);
+    await exchange(0,Buffer.alloc(17));
+    const queued = observe(room);
+    const held = push(1,Buffer.alloc(48));
+    await queued;
+    // Waiting for a partner is not consumption (or a save receipt).
     assert.equal((await pair.b.exchange(pair.b.wire({t:'fwd-finish',id,ok:true}))).status,400);
     assert.deepEqual(await pair.a.poll(),{t:'pong'});
+    assert.deepEqual((await held).body,{t:'wait'});
+  });
+});
+
+test('slow write backpressures sender; timed-out or aborted calls never consume a frame', async () => {
+  await fixture(async (request,room) => {
+    const pair = await paired(request);
+    const {id,push,pull,exchange} = await stream(request,pair,partSize+7);
+    await exchange(0,Buffer.alloc(17));
+    await exchange(1,Buffer.alloc(partSize+16));
+    // Receiver has frame 1 but is still writing. Sender must not get a
+    // successful ACK until pull(2) arrives, including after a long-poll wait.
+    const queued = observe(room);
+    const held = push(2,Buffer.alloc(23));
+    await queued;
+    assert.equal((await push(2,Buffer.alloc(23))).status,409);
+    assert.equal((await push(3,Buffer.alloc(48))).status,409);
+    assert.deepEqual((await held).body,{t:'wait'});
+
+    for (const role of ['pull','push']) {
+      const seen = observe(room);
+      const abort = new AbortController();
+      const opts = {signal:abort.signal};
+      const pending = role === 'pull' ? pull(2,opts) : push(2,Buffer.alloc(23),opts);
+      const {res} = await seen;
+      const gone = once(res,'close');
+      const rejected = assert.rejects(pending,{code:'ABORT_ERR'});
+      abort.abort();
+      await rejected;
+      await gone;
+    }
+    await exchange(2,Buffer.alloc(23));
+    await exchange(3,Buffer.alloc(48));
+    assert.deepEqual(await pair.b.send({t:'fwd-finish',id,ok:true}),{t:'fwd-finished',id});
   });
 });
 
@@ -259,7 +314,7 @@ test('progress past ten minutes, followed by bounded disk flush grace with live 
   await fixture(async request => {
     const pair = await paired(request);
     const blocks = 31;
-    const {id,push,pull} = await stream(request,pair,blocks*partSize);
+    const {id,exchange} = await stream(request,pair,blocks*partSize);
     const tick = async () => {
       now += 20_000;
       await pair.a.poll();
@@ -269,8 +324,7 @@ test('progress past ten minutes, followed by bounded disk flush grace with live 
     const data = Buffer.alloc(partSize+16);
     for (let n = 0; n <= blocks+1; n++) {
       await tick();
-      assert.equal((await push(n,n === 0 ? Buffer.alloc(17) : n === blocks+1 ? Buffer.alloc(48) : data)).body.t,'stored');
-      assert.equal((await pull(n)).body.t,'chunk');
+      await exchange(n,n === 0 ? Buffer.alloc(17) : n === blocks+1 ? Buffer.alloc(48) : data);
     }
     await tick();
     await tick();
@@ -279,11 +333,9 @@ test('progress past ten minutes, followed by bounded disk flush grace with live 
   });
   await fixture(async request => {
     const pair = await paired(request);
-    const {id,push,pull} = await stream(request,pair,0);
-    await push(0,Buffer.alloc(17));
-    await pull(0);
-    await push(1,Buffer.alloc(48));
-    await pull(1);
+    const {id,exchange} = await stream(request,pair,0);
+    await exchange(0,Buffer.alloc(17));
+    await exchange(1,Buffer.alloc(48));
     for (let n = 1; n <= 6; n++) {
       now += 20_000;
       const expected = n === 6 ? {t:'fwd-result',id,ok:false} : {t:'pong'};
@@ -294,24 +346,47 @@ test('progress past ten minutes, followed by bounded disk flush grace with live 
   });
 });
 
-test('disk forward request budget and ordinary data inactivity lease stay in force', async t => {
+test('disk inactivity clears pending requests and does not renew the data lease', async t => {
   let now = 0;
   t.mock.method(performance,'now',() => now);
-  await fixture(async request => {
+  await fixture(async (request,room) => {
     const pair = await paired(request);
-    const {id,push,pull} = await stream(request,pair,partSize);
-    for (let n = 0; n < 256; n++) assert.deepEqual((await pull(0)).body,{t:'wait'});
-    assert.equal((await pull(0)).status,429);
-    now += 10_000;
-    assert.deepEqual((await push(0,Buffer.alloc(17))).body,{t:'stored'});
-    now += 10_000;
+    const {id,push,exchange} = await stream(request,pair,partSize);
+    await exchange(0,Buffer.alloc(17));
+    now += 20_000;
     await pair.a.poll();
     await pair.b.poll();
-    // Waiting on an occupied slot isn't progress and cannot keep the frame alive.
-    assert.deepEqual((await push(1,Buffer.alloc(partSize+16))).body,{t:'wait'});
-    now += 15_000;
-    assert.equal((await pull(0)).status,403);
+    const queued = observe(room);
+    const held = push(1,Buffer.alloc(partSize+16));
+    await queued;
+    now += 5000;
     assert.deepEqual(await pair.a.poll(),{t:'fwd-result',id,ok:false});
+    assert.equal((await held).status,403);
+  });
+});
+
+test('unauthenticated disk requests are source-throttled before admitting another body', async () => {
+  await fixture(async request => {
+    const wrong = Buffer.alloc(32).toString('base64url');
+    const id = '00000000-0000-4000-8000-000000000000';
+    for (let i=0; i<64; i++) assert.equal((await rawFrame(request,id,'pull',wrong,0)).status,403);
+    assert.equal((await rawFrame(request,id,'pull',wrong,0)).status,429);
+    assert.equal((await request('/v1/hello')).status,200);
+  });
+});
+
+test('authenticated bulk streaming crosses old transfer and global budgets in one window', async t => {
+  t.mock.method(performance,'now',()=>0);
+  await fixture(async request => {
+    const pair = await paired(request);
+    const blocks = 550;
+    const {id,exchange} = await stream(request,pair,blocks*partSize);
+    const frame = Buffer.alloc(partSize+16,1).toString('base64url');
+    await exchange(0,Buffer.alloc(17));
+    for (let n=1; n<=blocks; n++) await exchange(n,frame);
+    await exchange(blocks+1,Buffer.alloc(48));
+    assert.deepEqual(await pair.b.send({t:'fwd-finish',id,ok:true}),{t:'fwd-finished',id});
+    assert.deepEqual(await pair.a.poll(),{t:'fwd-result',id,ok:true});
   });
 });
 
@@ -320,11 +395,8 @@ test('even during disk flush grace the room lifetime wins', async t => {
   t.mock.method(performance,'now',() => now);
   await fixture(async request => {
     const pair = await paired(request);
-    const {id,push,pull} = await stream(request,pair,0);
-    for (const [n,frame] of [Buffer.alloc(17),Buffer.alloc(48)].entries()) {
-      await push(n,frame);
-      await pull(n);
-    }
+    const {id,pull,exchange} = await stream(request,pair,0);
+    for (const [n,frame] of [Buffer.alloc(17),Buffer.alloc(48)].entries()) await exchange(n,frame);
     now += 5000;
     assert.equal((await pair.b.exchange(pair.b.wire({t:'fwd-finish',id,ok:true}))).status,410);
     assert.equal((await pull(1)).status,410);
@@ -343,16 +415,15 @@ test('room expiry is absolute for an accepted transfer making progress, on both 
       });
       const pair = await paired(request);
       const lifetime = 5000;
-      const {push,pull} = await stream(request,pair,partSize);
-      assert.deepEqual((await push(0,Buffer.alloc(17))).body,{t:'stored'});
-      assert.equal((await pull(0)).body.t,'chunk');
+      const {pull,exchange} = await stream(request,pair,partSize);
+      await exchange(0,Buffer.alloc(17));
 
       const tick = delta => {
         if (clock === 'monotonic') mono += delta;
         else wall += delta;
       };
       tick(lifetime-1);
-      assert.deepEqual((await push(1,Buffer.alloc(partSize+16))).body,{t:'stored'});
+      await exchange(1,Buffer.alloc(partSize+16));
       assert.ok(room.invitation());
       tick(1);
 
@@ -361,5 +432,158 @@ test('room expiry is absolute for an accepted transfer making progress, on both 
       assert.equal((await pair.a.exchange(pair.a.wire({t:'poll'}))).status,410);
       assert.equal(room.invitation(),null);
     },{site,life:5000});
+  }
+});
+
+test('peer leave discards held calls and reports no transfer success', async () => {
+  for (const role of ['push','pull']) {
+    await fixture(async (request,room) => {
+      const pair = await paired(request);
+      const {id,push,pull} = await stream(request,pair,0);
+      const queued = observe(room);
+      const held = role === 'push' ? push(0,Buffer.alloc(17)) : pull(0);
+      await queued;
+      const [departing,remaining] = role === 'push' ? [pair.b,pair.a] : [pair.a,pair.b];
+      assert.deepEqual(await departing.send({t:'leave'}),{t:'end'});
+      assert.equal((await held).status,403);
+      assert.deepEqual(await remaining.poll(),{t:'left',id:departing.id});
+      assert.deepEqual(await remaining.poll(),{t:'fwd-result',id,ok:false});
+    });
+  }
+});
+
+test('closing room terminates a held call without releasing data', async () => {
+  await fixture(async (request,room) => {
+    const pair = await paired(request);
+    const {push} = await stream(request,pair,0);
+    const queued = observe(room);
+    const result = push(0,Buffer.alloc(17)).catch(err=>err);
+    await queued;
+    room.close();
+    const outcome = await result;
+    if (outcome instanceof Error) assert.equal(outcome.code,'ECONNRESET');
+    else assert.equal(outcome.status,410);
+  });
+});
+
+test('four disk streams progress independently and reject a fifth live transfer', async () => {
+  await fixture(async request => {
+    const guests = [], pairs = [];
+    for (let i=0; i<4; i++) {
+      const newPeer = await guest(request);
+      for (let n=0; n<guests.length; n++) {
+        const {id,key} = await newPeer.poll();
+        const other = guests.find(p=>p.id===id);
+        assert.ok(other);
+        assert.deepEqual(await other.poll(),{t:'fwd-ready',key,id:newPeer.id});
+        pairs.push({a:newPeer,b:other,key});
+      }
+      guests.push(newPeer);
+    }
+    const active = [];
+    const bytes = 3 * partSize + 7;
+    for (const pair of pairs.slice(0,4)) active.push({pair,...await stream(request,pair,bytes)});
+    assert.deepEqual(await pairs[4].a.send({t:'fwd-offer',key:pairs[4].key,bytes,keyShare:share()}),{t:'fwd-busy'});
+    const frames = [Buffer.alloc(17),Buffer.alloc(partSize+16,1),Buffer.alloc(partSize+16,2),
+      Buffer.alloc(partSize+16,3),Buffer.alloc(7+16),Buffer.alloc(48)];
+    await Promise.all(active.map(async transfer => {
+      for (const [n,frame] of frames.entries()) await transfer.exchange(n,frame);
+    }));
+    for (const {pair,id} of active) {
+      assert.deepEqual(await pair.b.send({t:'fwd-finish',id,ok:true}),{t:'fwd-finished',id});
+      assert.deepEqual(await pair.a.poll(),{t:'fwd-result',id,ok:true});
+    }
+  });
+});
+
+// Drive partial HTTP bodies across timeout boundaries without wall-clock sleeps.
+function stagedBody(room) {
+  const incoming = once(room.server,'request');
+  let outgoing, payload, offset = 0;
+  return {
+    opts: { writeBody(req,body) {
+      outgoing = req;
+      payload = body;
+      req.flushHeaders();
+    } },
+    async write(length) {
+      const [req] = await incoming;
+      const progress = once(req,'data');
+      outgoing.write(payload.slice(offset,offset+length));
+      offset += length;
+      await progress;
+    },
+    async ready() { await incoming; },
+    end() { outgoing.end(payload.slice(offset)); },
+  };
+}
+
+test('v4 accepts a large authenticated body with steady progress past five seconds', async t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  await fixture(async (request,room) => {
+    assert.equal(room.server.headersTimeout,3500);
+    assert.ok(room.server.requestTimeout >= 18_500);
+    const pair = await paired(request);
+    const {push,pull,exchange} = await stream(request,pair,partSize);
+    await exchange(0,Buffer.alloc(17));
+    const body = stagedBody(room);
+    const pending = push(1,Buffer.alloc(partSize+16),body.opts);
+    for (let i=0; i<3; i++) {
+      await body.write(1024);
+      t.mock.timers.tick(2500);
+    }
+    const receiving = pull(1);
+    body.end();
+    const [stored,chunk] = await Promise.all([pending,receiving]);
+    assert.equal(stored.body.t,'stored');
+    assert.equal(chunk.body.t,'chunk');
+    assert.equal(Buffer.from(chunk.body.data,'base64url').length,partSize+16);
+  });
+});
+
+test('v4 aborts stalled reads at three seconds even if the total window remains', async t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  await fixture(async (request,room) => {
+    const pair = await paired(request);
+    const {push,exchange} = await stream(request,pair,partSize);
+    await exchange(0,Buffer.alloc(17));
+    const body = stagedBody(room);
+    const pending = assert.rejects(push(1,Buffer.alloc(partSize+16),body.opts),{code:'ECONNRESET'});
+    await body.write(1024);
+    t.mock.timers.tick(2999);
+    await body.write(1024);
+    t.mock.timers.tick(3000);
+    await pending;
+    // No complete authenticated request reached the rendezvous.
+    await exchange(1,Buffer.alloc(partSize+16));
+  });
+});
+
+test('v4 caps progressing reads at fifteen seconds; controls and legacy remain at three', async t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  await fixture(async (request,room) => {
+    const pair = await paired(request);
+    const {push,exchange} = await stream(request,pair,partSize);
+    await exchange(0,Buffer.alloc(17));
+    const body = stagedBody(room);
+    const pending = assert.rejects(push(1,Buffer.alloc(partSize+16),body.opts),{code:'ECONNRESET'});
+    for (let i=0; i<6; i++) {
+      await body.write(1024);
+      t.mock.timers.tick(2500);
+    }
+    await pending;
+    await exchange(1,Buffer.alloc(partSize+16));
+  });
+
+  for (const [path,hostOnly] of [['/v1/session',true],['/v1/forward',false]]) {
+    await fixture(async (request,room) => {
+      const body = stagedBody(room);
+      const pending = assert.rejects(request(path,{note:'body-shape-irrelevant'},body.opts),{code:'ECONNRESET'});
+      await body.write(2);
+      t.mock.timers.tick(2900);
+      await body.write(2);
+      t.mock.timers.tick(100);
+      await pending;
+    },{hostOnly,forward:true});
   }
 });
