@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { guestName } from "@/lib/sidesend-rtc.mjs";
 import { canChooseDestination } from "../lan-share/destination";
 import type { LanForward } from "./guest-lan-forward";
+import { activeBasename, suggestedBasename } from "./transfer-name";
 import { TRANSFER_STALL_MS } from "./transfer-rate";
 import s from "./guest.module.css";
 import f from "./guest-forward-panel.module.css";
@@ -18,10 +19,11 @@ function size(bytes: number) {
 }
 
 function nameForDisplay(value: string) {
-  return value.replace(/[\u0000-\u001f\u007f/\\\u202a-\u202e\u2066-\u2069]/g, "_").trim() || "接收文件";
+  return value.replace(/[\u0000-\u001f\u007f/\\\u202a-\u202e\u2066-\u2069]/g, "_") || "接收文件";
 }
 
 const statusText: Record<Transfer["status"], string> = {
+  preparing: "正在读取文件名",
   offered: "等待接收确认",
   choosing: "正在选择保存位置",
   waiting: "等待对方接收",
@@ -126,7 +128,7 @@ function TransferRow({ controller, transfer, paused, canReceive }: {
     : !incoming && status === "declined" ? "对方未接收" : statusText[status];
   const saved = status === "received" || status === "saved-unconfirmed";
   const displayName = (!incoming || saved) && name ? nameForDisplay(name) : undefined;
-  const originalName = incoming && !["offered", "choosing", "waiting", "declined"].includes(status) && sourceName
+  const originalName = incoming && sourceName
     ? nameForDisplay(sourceName) : undefined;
 
   function answer(accept: boolean) {
@@ -150,9 +152,11 @@ function TransferRow({ controller, transfer, paused, canReceive }: {
     </div>
     {needsAnswer && <>
       <p>{canReceive
-        ? "选好位置才开始接收。请与对方确认文件名和扩展名，并在保存窗口填写；取消选择不会接收文件内容。"
+        ? "保存窗口默认使用来源文件名，你也可以改名。选好位置才开始接收；取消不会传输文件内容。"
         : "此浏览器不能直接保存到所选位置，无法接收文件。请用桌面 Chrome 或 Edge 打开本页，加入同一房间后请对方重新发送。"}
       </p>
+      {sourceName && suggestedBasename(sourceName) !== sourceName &&
+        <p>{activeBasename(sourceName) ? "这个扩展名可能运行代码，默认建议加上 .download；请核实来源后再决定保存名称。" : "这个文件名不能在当前系统原样保存。请在保存窗口确认或修改建议名称。"}</p>}
       <div className={s.actions}>
         <button type="button" data-testid="forward-reject"
           onClick={() => paused ? controller.cancel(id) : answer(false)}>{paused ? "取消接收" : "拒绝"}</button>

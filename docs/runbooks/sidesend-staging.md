@@ -1,6 +1,9 @@
 # SideSend — LAN host staging pilot
 
-## v0.3.8 candidate: live sending and writing speeds
+## v0.3.9 candidate: keep the sender’s original filename
+Download the matching 0.3.9 launcher. Host and both browsers must use the same staging release. The intended recipient sees the authenticated source basename before Accept; the host forwards an opaque encrypted header, not a plaintext filename. File bytes are not read or sent before the receiver opens a writable destination. The picker defaults to the original name (including Unicode, spaces, case, and compound extensions); no normalization, extension inference or automatic overwrite is done by SideSend. If the receiver changes the name or the picker applies filesystem-specific rules, the completion row shows the actual selected name. For previously guarded active extensions such as .sh the receiver sees the original and a warning explaining the safe .download suggestion. Paths, control characters and bidi overrides are refused, not silently rewritten.
+
+## v0.3.8: live sending and writing speeds (earlier candidate)
 
 Use the matching v0.3.8 launcher from the SideSend page; older launchers cannot
 join the new protocol. The save-before-send
@@ -153,7 +156,7 @@ iPhone, or publisher approval from an isolated browser test.
 ## Historical receipts for earlier staging builds
 
 The sections below describe earlier builds and their original diagnostics, not
-the current v0.3.8 flow. The legacy extension, cloud match route and WebRTC-only
+the current v0.3.9 flow. The legacy extension, cloud match route and WebRTC-only
 steps are no longer active in the candidate UI.
 
 ## v0.3.1 candidate: passive room diagnostics

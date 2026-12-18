@@ -32,7 +32,7 @@ const base64url = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz012345678
 const cap = 8;
 const inviteLife = 8 * 60_000;
 const pollRetryWindow = 12_000;
-const hostRoute = 'host-disk-v4';
+const hostRoute = 'host-disk-v5';
 const idleLimit = 25_000;
 const diskCloseLimit = 120_000;
 const privateV4 = ip => isIPv4(ip) && /^(10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(ip);
@@ -221,7 +221,9 @@ export function createRoom({ sameSubnet, validateSdp, refused = () => {}, life =
     const answer = msg.t === 'fwd-answer' && is(msg, 't', 'id', 'accept', 'keyShare') &&
       typeof msg.accept === 'boolean' && (msg.accept ? typeof msg.keyShare === 'string' : msg.keyShare === '');
     const finish = msg.t === 'fwd-finish' && is(msg, 't', 'id', 'ok') && typeof msg.ok === 'boolean';
-    if (!cancel && !answer && !finish) throw Error('forward control');
+    const nameKey = hostOnly && msg.t === 'fwd-name-key' && is(msg, 't', 'id', 'keyShare');
+    const name = hostOnly && msg.t === 'fwd-name' && is(msg, 't', 'id', 'data');
+    if (!cancel && !answer && !finish && !nameKey && !name) throw Error('forward control');
     const x = transfers.get(msg.id);
     if (cancel) {
       if (!x) return pong;
@@ -232,6 +234,22 @@ export function createRoom({ sameSubnet, validateSdp, refused = () => {}, life =
     // In-flight room commands may arrive after a simultaneous cancel or expiry.
     // Do not tear down a good signaling session for an already closed transfer.
     if (!x) return finish ? { t: 'fwd-gone', id: msg.id } : pong;
+    // Only relay an ephemeral public key and one bounded encrypted name before consent.
+    // Neither command creates a data-plane credential or enters the file queue.
+    if (nameKey) {
+      if (x.recipient !== p || x.nameKeyShare || x.senderSecret) throw Error('name key');
+      const keyShare = publicShare(msg.keyShare);
+      if (!push(x.sender, { t: 'fwd-name-key', id: x.id, keyShare })) return busy;
+      x.nameKeyShare = keyShare;
+      return pong;
+    }
+    if (name) {
+      if (x.sender !== p || !x.nameKeyShare || x.nameForwarded || x.senderSecret) throw Error('name');
+      decode(msg.data, 17, 1040);
+      if (!push(x.recipient, { t: 'fwd-name', id: x.id, data: msg.data })) return busy;
+      x.nameForwarded = true;
+      return pong;
+    }
     if (answer) {
       if (x.recipient !== p || x.senderSecret) throw Error('answer');
       if (!msg.accept) {
@@ -239,6 +257,7 @@ export function createRoom({ sameSubnet, validateSdp, refused = () => {}, life =
         return pong;
       }
       const keyShare = publicShare(msg.keyShare);
+      if (hostOnly && (!x.nameForwarded || keyShare !== x.nameKeyShare)) throw Error('name handshake');
       if (x.sender.events.length >= 24) {
         finishTransfer(x, [x.sender]);
         return pong;
@@ -577,7 +596,7 @@ export function createRoom({ sameSubnet, validateSdp, refused = () => {}, life =
       if (hostOnly && ready(member) && msg.t === 'poll' && is(msg, 't')) {
         member.pollRetry = { seq: wire.seq, request: ciphertext, response: encrypted, until: performance.now() + pollRetryWindow,
           peer: response.t === 'fwd-ready' ? response.id : undefined,
-          transfer: response.t === 'fwd-offer' || response.t === 'fwd-send' ? response.id : undefined };
+          transfer: ['fwd-offer', 'fwd-send', 'fwd-name-key', 'fwd-name'].includes(response.t) ? response.id : undefined };
       }
       reply(200, encrypted);
       // Keep the used session key until room shutdown to prevent seq 0 replay.

@@ -39,7 +39,7 @@ function installHostOnlyFixture() {
 function installTestDisk() {
   const state = window.__disk = {
     mode: 'cancel', path: '', pending: false, continuePicker: null, continueWrite: null, continueClose: null,
-    trusted: false, gestures: [], opens: 0, aborted: 0, committed: 0, writes: 0,
+    trusted: false, gestures: [], suggestions: [], opens: 0, aborted: 0, committed: 0, writes: 0,
     bytes: 0, maxWrite: 0, blobUrls: 0,
   };
   document.addEventListener('click', event => {
@@ -47,11 +47,14 @@ function installTestDisk() {
   }, true);
   const objectUrl = URL.createObjectURL.bind(URL);
   URL.createObjectURL = value => { state.blobUrls++; return objectUrl(value); };
-  window.showSaveFilePicker = async () => {
+  window.showSaveFilePicker = async ({suggestedName} = {}) => {
+    state.suggestions.push(suggestedName);
     state.gestures.push(state.trusted && navigator.userActivation.isActive);
     if (!state.gestures.at(-1)) throw new DOMException('Trusted acceptance required', 'SecurityError');
     state.trusted = false;
-    const { mode, path } = state;
+    const { mode } = state;
+    // An untouched picker accepts the actual suggestion, not a test-provided name.
+    const path = state.path ?? suggestedName;
     state.pending = true;
     await new Promise(done => { state.continuePicker = done; });
     state.pending = false;
@@ -145,8 +148,7 @@ function loopback(port, path, method, incoming, body) {
 const temp = await mkdtemp(join(tmpdir(), 'sidesend-synthetic-'));
 const marker = 'synthetic-unencrypted-marker-' + randomBytes(8).toString('hex');
 const prohibited = [Buffer.from(marker), Buffer.from(Buffer.from(marker).toString('base64url'))];
-async function makeFile(size) {
-  const name = 'private-fixture-' + randomBytes(8).toString('hex') + '.bin';
+async function makeFile(size, name = 'private-fixture-' + randomBytes(8).toString('hex') + '.bin') {
   const path = join(temp, name);
   const file = await open(path, 'wx');
   const sha = createHash('sha256');
@@ -159,7 +161,10 @@ async function makeFile(size) {
     }
   } finally { await file.close(); }
   const digest = sha.digest('hex');
-  prohibited.push(Buffer.from(name), Buffer.from(digest));
+  for (const value of [name, digest]) {
+    const raw = Buffer.from(value);
+    prohibited.push(raw, Buffer.from(raw.toString('base64url')));
+  }
   return { name, size, path, digest };
 }
 const traffic = { binary: [], requests: 0, forbidden: 0, failure: [], downloads: 0 };
@@ -377,8 +382,10 @@ try {
   assert.deepEqual(traffic.binary, [], 'Room membership is not permission to send');
 
   const tiny = await makeFile(tinySize);
-  const large = await makeFile(smoke ? chunk * 5 + 1 : largeSize);
-  async function offer(file = tiny, source = sender, target = receiver) {
+  const large = await makeFile(smoke ? chunk * 5 + 1 : largeSize, 'private-fixture-旅行 记录.V2.TaR.Gz');
+  const expectedSuggestions = new WeakMap();
+  async function offer(file = tiny, source = sender, target = receiver, expectedName = file.name) {
+    const readsBefore = await source.evaluate(() => window.__reads);
     writableReady = false;
     const framesBefore = traffic.binary.length;
     const targetName = await target.getByTestId('self').innerText();
@@ -389,17 +396,22 @@ try {
     const pending = target.locator('[data-testid=forward-offer][data-status=offered]');
     await pending.waitFor();
     assert.match(await pending.innerText(), /设备 [A-Z0-9]{6} 发来一个文件/);
-    assert.ok(!(await pending.innerText()).includes(file.name));
+    assert.ok((await pending.innerText()).includes(file.name), 'Recipient sees the original filename before Accept');
+    expectedSuggestions.set(pending, {name:expectedName, source, readsBefore});
+    assert.deepEqual(await source.evaluate(() => window.__reads), readsBefore, 'Offering a name does not read content');
     assert.equal(await target.getByTestId('forward-save').count(), 0);
     assert.equal(traffic.binary.length, framesBefore, 'Offer alone cannot send bytes');
     return pending;
   }
 
-  async function pick(pending, mode, name, {target = receiver, hold = false} = {}) {
+  async function pick(pending, mode, name = null, {target = receiver, hold = false} = {}) {
     const count = traffic.binary.length;
     await target.evaluate(([mode,path]) => { Object.assign(window.__disk, {mode,path}); }, [mode,name]);
     await pending.getByTestId('forward-accept').click();
     await target.waitForFunction(() => window.__disk.pending);
+    const expected = expectedSuggestions.get(pending);
+    assert.equal(await target.evaluate(() => window.__disk.suggestions.at(-1)), expected.name, 'Exact destination suggestion');
+    assert.deepEqual(await expected.source.evaluate(() => window.__reads), expected.readsBefore, 'No content read while destination picker is pending');
     await target.locator('[data-testid=forward-offer][data-status=choosing]').waitFor();
     assert.equal(writableReady, false);
     assert.equal(traffic.binary.length, count, 'Picker opened but no file chosen: zero payload requests');
@@ -415,9 +427,9 @@ try {
       const dir = await navigator.storage.getDirectory();
       const data = await (await dir.getFileHandle(name)).getFile();
       const sha = new Uint8Array(await crypto.subtle.digest('SHA-256', await data.arrayBuffer()));
-      return { size: data.size, digest: Array.from(sha, n => n.toString(16).padStart(2,'0')).join('') };
+      return { name: data.name, size: data.size, digest: Array.from(sha, n => n.toString(16).padStart(2,'0')).join('') };
     }, name);
-    assert.deepEqual(actual, {size:file.size,digest:file.digest}, 'Committed disk bytes match the independent source SHA-256');
+    assert.deepEqual(actual, {name,size:file.size,digest:file.digest}, 'Committed disk bytes match the independent source SHA-256');
   }
   const inStatus = status => receiver.locator('[data-testid=forward-offer][data-status=' + status + ']');
   const outStatus = status => sender.locator('[data-testid=forward-transfer][data-status=' + status + ']');
@@ -481,11 +493,11 @@ try {
   assert.equal((await disk()).committed, 0);
   await assertDisk({size:Buffer.byteLength(originalBytes), digest:createHash('sha256').update(originalBytes).digest('hex')}, existing);
 
-  const dest = 'chosen-destination.bin';
+  const dest = large.name;
   const before = await disk(), reads = await sender.evaluate(() => window.__reads);
   const frameStart = traffic.binary.length;
   const started = performance.now();
-  await pick(await offer(large), 'save', dest);
+  await pick(await offer(large), 'save');
   await receiver.waitForFunction(() => !!window.__disk.continueWrite);
   // No recipient pull beyond the write that is still pending. Consequently
   // the host and sender can hold only the one unmatched sender request n=2.
@@ -522,7 +534,7 @@ try {
   await inStatus('received').waitFor({timeout:360_000});
   await outStatus('delivered').waitFor();
   const elapsed = Math.round(performance.now() - started);
-  assert.equal(await inStatus('received').getByText(dest,{exact:true}).count(), 1);
+  assert.ok(await inStatus('received').getByText(dest,{exact:true}).count() >= 1);
   assert.ok((await inStatus('received').innerText()).includes(large.name), 'Show authenticated source name after receiving');
   await assertDisk(large, dest);
   const after = await disk(), afterReads = await sender.evaluate(() => window.__reads);
@@ -656,7 +668,37 @@ try {
   assert.equal(droppedFinish, 1);
   assert.equal(traffic.binary.length, framesAfterReceipt, 'Receipt reconciliation sends no more file frames');
   await assertDisk(ackFile, ackPath, noAck);
+  assert.equal(await noAck.evaluate(async originalName => {
+    const dir = await navigator.storage.getDirectory();
+    for await (const key of dir.keys()) if (key === originalName) return true;
+    return false;
+  }, ackFile.name), false, 'Intentional rename does not also write the suggested filename');
   assert.equal(await noAck.getByTestId('forward-save').count(), 0);
+
+  // An unsafe name is not normalized into a new, apparently valid name.
+  const unsafeName = 'private-fixture-\u202Einvalid.bin';
+  prohibited.push(Buffer.from(unsafeName), Buffer.from(Buffer.from(unsafeName).toString('base64url')));
+  const receiverName = await receiver.getByTestId('self').innerText();
+  const unsafeInput = sender.getByTestId('forward-peer').filter({
+    has: sender.getByRole('heading', {name:receiverName, exact:true}),
+  }).getByTestId('forward-files');
+  const unsafeFrames = traffic.binary.length;
+  const unsafeReads = await sender.evaluate(() => window.__reads);
+  const unsafeTransfers = await sender.getByTestId('forward-transfer').count();
+  await unsafeInput.setInputFiles({name:unsafeName, mimeType:'application/octet-stream', buffer:Buffer.from(marker)});
+  await sender.getByText(/无法安全使用这个文件名/).waitFor();
+  assert.equal(await sender.getByTestId('forward-transfer').count(), unsafeTransfers);
+  assert.equal(await receiver.getByTestId('forward-accept').count(), 0);
+  assert.deepEqual(await sender.evaluate(() => window.__reads), unsafeReads);
+  assert.equal(traffic.binary.length, unsafeFrames);
+
+  const protectedFile = await makeFile(tinySize, 'private-fixture-保护脚本.Sh');
+  const protectedOffer = await offer(protectedFile, sender, receiver, protectedFile.name + '.download');
+  assert.match(await protectedOffer.innerText(), /扩展名可能运行代码.*\.download/);
+  const protectedFrames = traffic.binary.length;
+  await pick(protectedOffer, 'cancel');
+  await sender.getByTestId('forward-transfer').last().and(outStatus('declined')).waitFor();
+  assert.equal(traffic.binary.length, protectedFrames, 'Canceling protected picker sends zero bytes');
 
   // Cut the actual host once all authenticated frames arrived, but before the
   // native destination completes close: save locally, never mark ACK delivered.
@@ -683,12 +725,12 @@ try {
   await assertDisk(large, dest);
   assert.equal(traffic.requests, requestsAfterClose, 'Reading committed files never contacts the closed room');
   assert.equal(traffic.binary.length, framesAtClose, 'No forwarding after permanent room loss');
-  assert.deepEqual((await disk()).gestures, Array(8).fill(true));
+  assert.deepEqual((await disk()).gestures, Array(9).fill(true));
   assert.equal(traffic.downloads, 0);
   assert.equal(traffic.forbidden, 0, 'No HTTP/WebSocket outside static export or exact loopback endpoints');
   assert.deepEqual(traffic.failure, []);
   console.log('PASS SideSend exported Chromium + real loopback host: picker simulated under trusted click, native OPFS writable; reject/cancel no payload, failed commit retains existing disk contents, no resend; lost ACK preserves verified disk save;',
-    smoke ? 'SMOKE (not >64 MiB);' : 'large-file regression;', large.size, 'bytes SHA-256', large.digest, 'in', total, 'single-pass chunks;', elapsed, 'ms offer-to-receipt; max write', after.maxWrite,
+    smoke ? 'SMOKE (not >64 MiB);' : 'large-file regression;', 'saved basename', dest, 'renamed basename', ackPath, large.size, 'bytes SHA-256', large.digest, 'in', total, 'single-pass chunks;', elapsed, 'ms offer-to-receipt; max write', after.maxWrite,
     'bytes; stalled unmatched ciphertext at most one request /', unpaired[0].bytes, 'cipher bytes; sender read lead beyond first pending disk write', readLead, 'bytes');
 } catch (error) {
   if (traffic.failure.length) console.error('Fixture checks:', traffic.failure);

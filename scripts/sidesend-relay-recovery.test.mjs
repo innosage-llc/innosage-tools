@@ -9,7 +9,7 @@ const stage = 'https://staging.innosage-tools.pages.dev';
 const alias = 'https://tools-staging.innosage.co';
 const address = '192.168.1.20';
 const hostPort = address + ':48862';
-const mode = 'host-disk-v4';
+const mode = 'host-disk-v5';
 const stamp = seq => { const iv = Buffer.alloc(12); iv.writeUInt32BE(seq, 8); return iv; };
 const point = () => { const ecdh = createECDH('prime256v1'); ecdh.generateKeys(); return ecdh; };
 
@@ -152,7 +152,8 @@ test('reconnect reset aborts ciphertext in flight and never replays a file mutat
       .update(['sidesend/fwd/v1',id,'push','0',data].join('\n')).digest('base64url')});
     assert.equal((await push(Buffer.alloc(32))).status,403);
     assert.equal((await b.poll()).id,id);
-    const accept=b.wire({t:'fwd-answer',id,accept:true,keyShare:point().getPublicKey().toString('base64url')});
+    const keyShare = await exchangeName(a,b,id);
+    const accept=b.wire({t:'fwd-answer',id,accept:true,keyShare});
     assert.equal(b.decode(await b.exchange(accept)).t,'fwd-receive');
     const {secret}=await a.poll();
     assert.equal((await b.exchange(accept)).status,409);
@@ -172,6 +173,74 @@ test('reconnect reset aborts ciphertext in flight and never replays a file mutat
 const partSize = 512 * 1024;
 const share = () => point().getPublicKey().toString('base64url');
 
+async function exchangeName(a,b,id) {
+  const keyShare = share();
+  const data = Buffer.alloc(17).toString('base64url');
+  assert.deepEqual(await b.send({t:'fwd-name-key',id,keyShare}),{t:'pong'});
+  assert.deepEqual(await a.poll(),{t:'fwd-name-key',id,keyShare});
+  assert.deepEqual(await a.send({t:'fwd-name',id,data}),{t:'pong'});
+  assert.deepEqual(await b.poll(),{t:'fwd-name',id,data});
+  return keyShare;
+}
+
+
+test('host-only encrypted name handshake gates acceptance and enforces issuer, order and bounds', async () => {
+  for (const [phase, issuer, command] of [
+    ['offer', 'recipient', (id,keyShare) => ({t:'fwd-answer',id,accept:true,keyShare})],
+    ['offer', 'sender', (id,keyShare) => ({t:'fwd-name-key',id,keyShare})],
+    ['offer', 'sender', id => ({t:'fwd-name',id,data:Buffer.alloc(17).toString('base64url')})],
+    ['key', 'recipient', id => ({t:'fwd-name',id,data:Buffer.alloc(17).toString('base64url')})],
+    ['key', 'sender', id => ({t:'fwd-name',id,data:Buffer.alloc(1041).toString('base64url')})],
+    ['key', 'sender', id => ({t:'fwd-name',id,data:Buffer.alloc(16).toString('base64url')})],
+    ['key', 'recipient', (id,keyShare) => ({t:'fwd-name-key',id,keyShare})],
+    ['name', 'sender', id => ({t:'fwd-name',id,data:Buffer.alloc(17).toString('base64url')})],
+    ['name', 'recipient', id => ({t:'fwd-answer',id,accept:true,keyShare:share()})],
+  ]) await fixture(async request => {
+    const {a,b,key} = await paired(request);
+    const {id} = await a.send({t:'fwd-offer',key,bytes:1,keyShare:share()});
+    assert.equal((await b.poll()).id,id);
+    const keyShare = share();
+    if (phase !== 'offer') {
+      assert.deepEqual(await b.send({t:'fwd-name-key',id,keyShare}),{t:'pong'});
+      assert.deepEqual(await a.poll(),{t:'fwd-name-key',id,keyShare});
+    }
+    if (phase === 'name') {
+      const data = Buffer.alloc(1040).toString('base64url');
+      assert.deepEqual(await a.send({t:'fwd-name',id,data}),{t:'pong'});
+      assert.deepEqual(await b.poll(),{t:'fwd-name',id,data});
+    }
+    const peer = issuer === 'sender' ? a : b;
+    assert.equal((await peer.exchange(peer.wire(command(id,keyShare)))).status,400);
+  });
+});
+
+test('host-only denial and cancellation discard name handshake poll replays', async () => {
+  for (const cancel of [false,true]) await fixture(async request => {
+    const {a,b,key} = await paired(request);
+    const {id} = await a.send({t:'fwd-offer',key,bytes:1,keyShare:share()});
+    assert.equal((await b.poll()).id,id);
+    const keyShare = share();
+    await b.send({t:'fwd-name-key',id,keyShare});
+    const keyPoll = a.wire({t:'poll'});
+    assert.deepEqual(a.decode(await a.exchange(keyPoll)),{t:'fwd-name-key',id,keyShare});
+    if (!cancel) {
+      assert.deepEqual(await b.send({t:'fwd-answer',id,accept:false,keyShare:''}),{t:'pong'});
+      assert.equal((await a.exchange(keyPoll)).status,409);
+      assert.deepEqual(await a.poll(),{t:'fwd-result',id,ok:false});
+      return;
+    }
+    const data = Buffer.alloc(17).toString('base64url');
+    await a.send({t:'fwd-name',id,data});
+    const namePoll = b.wire({t:'poll'});
+    const response = await b.exchange(namePoll);
+    assert.deepEqual(b.decode(response),{t:'fwd-name',id,data});
+    assert.deepEqual(await b.exchange(namePoll),response);
+    assert.deepEqual(await a.send({t:'fwd-cancel',id}),{t:'pong'});
+    assert.equal((await b.exchange(namePoll)).status,409);
+    assert.deepEqual(await b.poll(),{t:'fwd-result',id,ok:false});
+  });
+});
+
 function rawFrame(request, id, op, secret, n, body = Buffer.alloc(0), opts) {
   const data = typeof body === 'string' ? body : body.toString('base64url');
   const mac = createHmac('sha256', Buffer.from(secret, 'base64url'))
@@ -187,7 +256,8 @@ async function stream(request, pair, bytes) {
   const emptyKey = Buffer.alloc(32).toString('base64url');
   assert.equal((await rawFrame(request,id,'push',emptyKey,0,Buffer.alloc(17))).status,403);
   assert.equal((await rawFrame(request,id,'pull',emptyKey,0)).status,403);
-  const rec = await b.send({t:'fwd-answer',id,accept:true,keyShare:share()});
+  const recipientShare = await exchangeName(a,b,id);
+  const rec = await b.send({t:'fwd-answer',id,accept:true,keyShare:recipientShare});
   const sent = await a.poll();
   assert.equal(rec.t, 'fwd-receive');
   assert.equal(sent.t, 'fwd-send');
