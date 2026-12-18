@@ -47,7 +47,7 @@ function syntheticRoom(kind, calls, scopeOrigin = origin) {
     if (isHello) {
       const reply = { v: 1, key: hostRaw.toString('base64url') };
       reply.admission = 'auto';
-      reply.forward = kind === 'old' ? 'host-only-v2' : 'host-disk-v3';
+      reply.forward = kind === 'old' ? 'host-disk-v3' : 'host-disk-v5';
       return respond(reply);
     }
     const envelope = request.postDataJSON();
@@ -69,7 +69,7 @@ function syntheticRoom(kind, calls, scopeOrigin = origin) {
       : kind === 'production' && actual.t === 'host-share' ? 'host-share'
       : actual.t === 'leave' ? 'leave' : 'poll';
     assert.deepEqual(actual, { t: expected });
-    let reply = expected === 'apply' ? {t:'ready', id, until: Date.now() + 60_000, route: kind === 'wrong-mode' ? 'host-only-v2' : 'host-disk-v3',
+    let reply = expected === 'apply' ? {t:'ready', id, until: Date.now() + 60_000, route: kind === 'wrong-mode' ? 'host-disk-v3' : 'host-disk-v5',
       ...(kind === 'production' ? {shortAddress:fixtureAddress} : {})}
       : expected === 'leave' ? {t:'end'} : envelope.seq === 1 ? {t:'approved'} : {t:'pong'};
     if(expected === 'host-share') {
@@ -167,7 +167,7 @@ try {
       await item.getByText('此设备', {exact:false}).waitFor();
       assert.match(await item.innerText(), /此设备/);
       assert.doesNotMatch(await p.getByTestId('lan-host-'+other).innerText(), /此设备/);
-      const script = os === 'mac' ? 'sidesend-lan-mac-0.3.7.zip' : 'sidesend-host-0.3.7.cmd';
+      const script = os === 'mac' ? 'sidesend-lan-mac-0.3.9.zip' : 'sidesend-host-0.3.9.cmd';
       assert.equal(await item.getAttribute('href'), '/tools/'+script);
       if (simulated) assert.equal(hash(await readFile('out/'+script)), hash(await readFile('public/'+script)));
       else {
@@ -316,8 +316,8 @@ try {
     });
     const mac=page.getByTestId('lan-host-mac');
     await mac.getByText('此设备',{exact:false}).waitFor();
-    assert.equal(await mac.getAttribute('href'),'/tools/sidesend-lan-mac-prod-0.3.7.zip');
-    assert.equal(await page.getByTestId('lan-host-windows').getAttribute('href'),'/tools/sidesend-host-prod-0.3.7.cmd');
+    assert.equal(await mac.getAttribute('href'),'/tools/sidesend-lan-mac-prod-0.3.9.zip');
+    assert.equal(await page.getByTestId('lan-host-windows').getAttribute('href'),'/tools/sidesend-host-prod-0.3.9.cmd');
     assert.equal(await page.getByTestId('extension-fallback').count(),0);
     assert.deepEqual(calls,[]);
     await page.getByTestId('discover').click();

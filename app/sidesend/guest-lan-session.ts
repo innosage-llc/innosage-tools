@@ -32,7 +32,7 @@ const keyChanged = "本地房间与邀请不匹配，已停止（L2）。请确�
 const linkUnavailable = "未能联系邀请中的本地房间（L3）。请检查房主是否仍开房、是否在同一可信 Wi-Fi，以及本站的本地网络权限。没有改用云端。";
 const shortUnavailable = "无法加入短地址指定的房间。请确认房主已运行当前版本、双方在同一可信 Wi-Fi，或请房主给你发邀请链接。没有改用云端。";
 type Message = Record<string, unknown>;
-const route = "host-disk-v3";
+const route = "host-disk-v5";
 const recoveryLimit = 12_000;
 const reconnectFailure = "未能恢复原本地房间（D2）。已停止未完成的文件，请确认房主仍在线，再重新加入。";
 const resumed = "已恢复原本地房间。中断的文件不会自动重发。";
@@ -74,11 +74,16 @@ async function readJSON(path: "hello" | "session" | "forward", request: RequestI
   try { response = await fetch(base + path, options); }
   catch { throw new LanLinkRequestError("network"); }
   check(response.body && !response.redirected && response.url === base + path);
-  if (!response.ok) throw new LanLinkRequestError("status", response.status);
+  if (!response.ok) {
+    void response.body.cancel().catch(() => {});
+    throw new LanLinkRequestError("status", response.status);
+  }
   const reader = response.body.getReader();
-  const content = new Uint8Array(max);
+  const advertised = Number(response.headers.get("content-length"));
+  const chunks: Uint8Array[] = [];
   let used = 0;
   try {
+    check(!Number.isFinite(advertised) || advertised <= max);
     for (;;) {
       let part: ReadableStreamReadResult<Uint8Array>;
       try { part = await reader.read(); }
@@ -86,13 +91,18 @@ async function readJSON(path: "hello" | "session" | "forward", request: RequestI
       const { value, done } = part;
       if (done) break;
       check(used + value.length <= max);
-      content.set(value, used);
+      if (value.length) chunks.push(value);
       used += value.length;
     }
   } finally {
     void reader.cancel().catch(() => {});
   }
-  const body = JSON.parse(decoder.decode(content.subarray(0, used)));
+  const content = chunks.length === 1 ? chunks[0] : new Uint8Array(used);
+  if (chunks.length > 1) {
+    let offset = 0;
+    for (const chunk of chunks) { content.set(chunk, offset); offset += chunk.length; }
+  }
+  const body = JSON.parse(decoder.decode(content));
   check(body && typeof body === "object" && !Array.isArray(body));
   return body;
 }
@@ -328,13 +338,13 @@ function connectLan(host: CryptoKey, raw: Uint8Array, publish: (state: GuestStat
   const forward = new LanForward(
     command,
     async (payload, signal) => {
-      const guard = AbortSignal.any([signal, stop.signal, AbortSignal.timeout(5500)]);
+      const guard = AbortSignal.any([signal, stop.signal, AbortSignal.timeout(20_000)]);
       const body = JSON.stringify(payload);
-      check(forwardingLive() && body.length <= 140_000);
+      check(forwardingLive() && body.length <= 710_000);
       try {
         return linkRequest
-          ? await linkRequest("forward", body, guard, 140_000)
-          : await readJSON("forward", { method: "POST", headers: { "Content-Type": "application/json" }, body }, guard, 140_000);
+          ? await linkRequest("forward", body, guard, 710_000)
+          : await readJSON("forward", { method: "POST", headers: { "Content-Type": "application/json" }, body }, guard, 710_000);
       } catch (error) {
         if (!signal.aborted && !recoveryRemaining && allowedRecovery() &&
           error instanceof LanLinkRequestError && error.kind === "network") {
@@ -402,7 +412,7 @@ function connectLan(host: CryptoKey, raw: Uint8Array, publish: (state: GuestStat
       check(Object.keys(payload).length === 2 && validId(id) && id !== self);
       return forward.drop(id);
     }
-    check(t === "fwd-offer" || t === "fwd-send" || t === "fwd-result");
+    check(t === "fwd-offer" || t === "fwd-name-key" || t === "fwd-name" || t === "fwd-send" || t === "fwd-result");
     return forward.event(payload);
   }
 
@@ -443,7 +453,7 @@ function connectLan(host: CryptoKey, raw: Uint8Array, publish: (state: GuestStat
         check(recoveryRemaining() > 0 && allowedRecovery());
         job?.reject(new Error(protocolError));
         if (!job) {
-          check(["wait", "pong", "fwd-ready", "left", "fwd-offer", "fwd-send", "fwd-result"].includes(String(reply.t)));
+          check(["wait", "pong", "fwd-ready", "left", "fwd-offer", "fwd-name-key", "fwd-name", "fwd-send", "fwd-result"].includes(String(reply.t)));
           if (reply.t === "fwd-ready") check(validId(reply.id) && validId(reply.key) && reply.id !== self &&
             Object.keys(reply).length === 3);
           if (reply.t === "left") check(validId(reply.id) && reply.id !== self && Object.keys(reply).length === 2);

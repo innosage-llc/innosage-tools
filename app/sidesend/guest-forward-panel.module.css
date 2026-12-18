@@ -30,8 +30,9 @@
 .transfers { margin-top: 10px; }
 .transfer { border-top: 1px solid #e9ddca; }
 .description { flex: 1 1 235px; min-width: 0; }
-.description strong { unicode-bidi: isolate; overflow-wrap: anywhere; }
+.description strong { unicode-bidi: isolate; overflow-wrap: anywhere; white-space: pre-wrap; }
 .description progress { width: 100%; height: 9px; accent-color: var(--green); }
+.progressDetails { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 13px; font-variant-numeric: tabular-nums; }
 
 @media (max-width: 550px) {
   .peer > div { align-items: flex-start; }

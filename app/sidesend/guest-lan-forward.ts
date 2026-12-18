@@ -1,12 +1,15 @@
+import { validBasename, suggestedBasename } from "./transfer-name";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { validId } from "@/lib/sidesend-rtc.mjs";
+import { TransferRate } from "./transfer-rate";
 import { canChooseDestination } from "../lan-share/destination";
 
 type Message = Record<string, unknown>;
 type Direction = "incoming" | "outgoing";
-type TransferStatus = "offered" | "choosing" | "committing" | "delivery-unknown" | "saved-unconfirmed" | "waiting" | "sending" | "receiving" | "received" | "delivered" | "declined" | "failed";
+type TransferStatus = "preparing" | "offered" | "choosing" | "committing" | "delivery-unknown" | "saved-unconfirmed" | "waiting" | "sending" | "receiving" | "received" | "delivered" | "declined" | "failed";
 export type LanForwardTransfer = {
+  speedBps?: number; lastProgressAt?: number;
   id: string; peer: string; direction: Direction; bytes: number; progress: number; status: TransferStatus; name?: string; sourceName?: string;
 };
 export type LanForwardView = {
@@ -21,20 +24,24 @@ type Job = {
   abort: AbortController;
   file?: File;
   privateKey?: CryptoKey;
-  offerShare?: string;
+  offerShare?: string;        // the sender's one-transfer public key
+  recipientShare?: string;    // chosen exactly once for this offer
+  sealedHeader?: string;      // identical authenticated frame 0 in both phases
+  headerStarted?: boolean;
   writer?: FileSystemWritableFileStream;
   receiptLost?: boolean;
   lastFrame?: boolean;
+  rate?: TransferRate;
+  lastPaint?: number;
 };
 type Command = (message: Message) => Promise<Message>;
 type ByteRequest = (message: Message, signal: AbortSignal) => Promise<Message>;
 
-const chunkBytes = 96 * 1024;
+const chunkBytes = 512 * 1024;
 const maxJobs = 24;
 const maxActive = 4;
 const maxMetadata = 1024;
-const blockPause = 250;
-const minimumRequestInterval = 110;
+
 const blockDeadline = 30_000;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -50,6 +57,8 @@ function byteCount(value: unknown): value is number {
 }
 
 function encode(bytes: Uint8Array) {
+  const modern = bytes as Uint8Array & { toBase64?(options: {alphabet: string; omitPadding: boolean}): string };
+  if (modern.toBase64) return modern.toBase64({ alphabet: "base64url", omitPadding: true });
   let binary = "";
   for (let offset = 0; offset < bytes.length; offset += 8192) {
     binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
@@ -59,7 +68,10 @@ function encode(bytes: Uint8Array) {
 
 function decode(value: unknown, min: number, max = min) {
   check(typeof value === "string" && value.length <= Math.ceil(max * 4 / 3) && /^[A-Za-z0-9_-]+$/.test(value));
-  const raw = Uint8Array.from(atob(value.replace(/-/g, "+").replace(/_/g, "/")), byte => byte.charCodeAt(0));
+  const modern = Uint8Array as typeof Uint8Array & {
+    fromBase64?(value: string, opts: { alphabet: string }): Uint8Array<ArrayBuffer>;
+  };
+  const raw = modern.fromBase64 ? modern.fromBase64(value, { alphabet: "base64url" }) : Uint8Array.from(atob(value.replace(/-/g, "+").replace(/_/g, "/")), byte => byte.charCodeAt(0));
   check(raw.length >= min && raw.length <= max && encode(raw) === value);
   return raw;
 }
@@ -68,16 +80,6 @@ function point(share: unknown) {
   const raw = decode(share, 65);
   check(raw[0] === 4);
   return raw;
-}
-
-function safeName(value: string) {
-  let name = (value.split(/[\\/]/).pop() ?? "").normalize("NFC")
-    .replace(/[<>:"|?*\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "_")
-    .replace(/^[. ]+|[. ]+$/g, "") || "download";
-  if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name)) name = "_" + name;
-  if (name.length > 165) return name.slice(0, 165).replace(/[\uD800-\uDBFF]$/, "") + ".download";
-  if (/\.(exe|bat|cmd|com|ps1|scr|msi|lnk|url|desktop|sh|command|app|dmg|pkg|js|vbs|hta|html?|svg|xhtml|webloc|reg|jar|apk)$/i.test(name)) name += ".download";
-  return name;
 }
 
 async function newPair() {
@@ -92,7 +94,7 @@ async function payloadKey(view: LanForwardTransfer, own: CryptoKey, peer: unknow
     const material = await crypto.subtle.importKey("raw", secret, "HKDF", false, ["deriveKey"]);
     // Separate per-transfer keys into epochs so long streams never wrap a GCM
     // nonce or put an unbounded number of blocks under the same AES key.
-    const salt = encoder.encode("sidesend/disk/v3:" + view.id);
+    const salt = encoder.encode("sidesend/disk/v4:" + view.id);
     let epoch = -1;
     let cached: CryptoKey | undefined;
     return async (n: number) => {
@@ -111,22 +113,12 @@ async function payloadKey(view: LanForwardTransfer, own: CryptoKey, peer: unknow
 function frameCipher(view: LanForwardTransfer, sequence: number): AesGcmParams {
   const iv = new Uint8Array(12);
   new DataView(iv.buffer).setBigUint64(4, BigInt(sequence), false);
-  const additionalData = encoder.encode(["sidesend/disk/v3", view.id, view.bytes, sequence].join("\n"));
+  const additionalData = encoder.encode(["sidesend/disk/v4", view.id, view.bytes, sequence].join("\n"));
   return { name: "AES-GCM", iv, additionalData, tagLength: 128 };
 }
 
 function macKey(secret: unknown) {
-  return crypto.subtle.importKey("raw", decode(secret, 32), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-}
-
-async function pause(signal: AbortSignal, millis: number) {
-  signal.throwIfAborted();
-  await new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => { signal.removeEventListener("abort", stop); resolve(); }, millis);
-    function stop() { clearTimeout(timer); signal.removeEventListener("abort", stop); reject(new Error("stopped")); }
-    signal.addEventListener("abort", stop, { once: true });
-    if (signal.aborted) stop();
-  });
+  return crypto.subtle.importKey("raw", decode(secret, 32), { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
 }
 
 function remaining(view: LanForwardTransfer, sequence: number) {
@@ -178,7 +170,11 @@ export class LanForward {
   get view(): LanForwardView {
     return {
       peers: [...this.peers].map(([id, key]) => ({ id, key })),
-      transfers: [...this.jobs.values()].map(job => ({ ...job.view })),
+      transfers: [...this.jobs.values()].filter(job => job.view.status !== "preparing").map(job => ({
+        ...job.view,
+        ...(job.rate && (job.view.status === "receiving" || job.view.status === "sending")
+          ? job.rate.snapshot(performance.now()) : {}),
+      })),
       notice: this.notice,
     };
   }
@@ -192,11 +188,27 @@ export class LanForward {
     this.publish();
   }
 
+  // Updates come from completed disk writes, or from their authenticated pull
+  // acknowledgement, never from bytes prepared, encrypted or queued. Throttle
+  // paints (not the transfer) while retaining the latest measured progress.
+  private progress(job: Job, bytes: number) {
+    if (bytes <= job.view.progress) return;
+    const now = performance.now();
+    job.rate?.note(bytes, now);
+    job.view = { ...job.view, progress: bytes };
+    if (now - (job.lastPaint ?? -Infinity) >= 100 || bytes === job.view.bytes) {
+      job.lastPaint = now;
+      this.publish();
+    }
+  }
+
   private cleanup(job: Job) {
     job.abort.abort();
     job.file = undefined;
     job.privateKey = undefined;
     job.offerShare = undefined;
+    job.sealedHeader = undefined;
+    job.recipientShare = undefined;
     const writer = job.writer;
     job.writer = undefined;
     if (writer) void writer.abort().catch(() => {});
@@ -282,7 +294,10 @@ export class LanForward {
     this.notice = "";
     let offered: string | undefined;
     try {
-      const name = safeName(file.name);
+      const name = file.name;
+      if (!validBasename(name) || encoder.encode(JSON.stringify({ name, bytes: file.size })).length > maxMetadata) {
+        return this.complain("无法安全使用这个文件名。请先在发送设备上重命名，再重新选择。");
+      }
       const material = await newPair();
       check(generation === this.generation && !this.disposed && this.live() && this.peers.get(peer) === key);
       const response = await this.command({ t: "fwd-offer", key, bytes: file.size, keyShare: material.share });
@@ -319,10 +334,10 @@ export class LanForward {
         void this.command({ t: "fwd-answer", id, accept: false, keyShare: "" }).catch(() => {});
         return;
       }
-      this.jobs.set(id, { abort: new AbortController(), pair: key, offerShare: keyShare,
-        view: { id, peer, direction: "incoming", bytes, progress: 0, status: "offered" },
-      });
-      this.publish();
+      const job: Job = { abort: new AbortController(), pair: key, offerShare: keyShare,
+        view: { id, peer, direction: "incoming", bytes, progress: 0, status: "preparing" } };
+      this.jobs.set(id, job);
+      void this.prepareHeader(job);
       return;
     }
     const job = this.jobs.get(id);
@@ -334,7 +349,18 @@ export class LanForward {
       return this.update(job, { status: "delivered", progress: job.view.bytes });
     }
     if (finished(job.view.status)) return;
+    if (t === "fwd-name-key" && job.view.direction === "outgoing" && job.view.status === "waiting" && !job.headerStarted) {
+      job.headerStarted = true;
+      void this.sealHeader(job, message.keyShare);
+      return;
+    }
+    if (t === "fwd-name" && job.view.direction === "incoming" && job.view.status === "preparing" && !job.headerStarted) {
+      job.headerStarted = true;
+      void this.openHeader(job, message.data);
+      return;
+    }
     if (t === "fwd-send" && job.view.direction === "outgoing" && job.view.status === "waiting") {
+      job.rate = new TransferRate(performance.now());
       this.update(job, { status: "sending" });
       void this.send(job, message.secret, message.keyShare);
     } else if (t === "fwd-result") {
@@ -345,6 +371,47 @@ export class LanForward {
         this.stop(job, job.view.status === "waiting" && job.view.direction === "outgoing" ? "declined" : "failed");
       } else this.stop(job, "failed", true);
     }
+  }
+
+  private async prepareHeader(job: Job) {
+    try {
+      const keys = await newPair();
+      this.assertJob(job);
+      job.privateKey = keys.privateKey;
+      job.recipientShare = keys.share;
+      const reply = await this.command({ t: "fwd-name-key", id: job.view.id, keyShare: keys.share });
+      check(reply.t === "pong");
+    } catch { this.stop(job, "failed", true); }
+  }
+
+  private async sealHeader(job: Job, peer: unknown) {
+    try {
+      check(job.privateKey && typeof peer === "string" && validBasename(job.view.name));
+      const key = await payloadKey(job.view, job.privateKey, peer, "encrypt");
+      const bytes = encoder.encode(JSON.stringify({ name: job.view.name, bytes: job.view.bytes }));
+      check(bytes.length <= maxMetadata);
+      // Seal frame zero once. The data stream replays these exact ciphertext
+      // bytes; it never encrypts a second plaintext with the same nonce/key.
+      const header = encode(new Uint8Array(await crypto.subtle.encrypt(frameCipher(job.view, 0), await key(0), bytes)));
+      this.assertJob(job);
+      job.sealedHeader = header;
+      job.recipientShare = peer;
+      const reply = await this.command({ t: "fwd-name", id: job.view.id, data: header });
+      check(reply.t === "pong");
+    } catch { this.stop(job, "failed", true); }
+  }
+
+  private async openHeader(job: Job, data: unknown) {
+    try {
+      check(job.privateKey && typeof data === "string");
+      const key = await payloadKey(job.view, job.privateKey, job.offerShare, "decrypt");
+      const raw = await crypto.subtle.decrypt(frameCipher(job.view, 0), await key(0), decode(data, 17, maxMetadata + 16));
+      const meta = JSON.parse(decoder.decode(raw));
+      check(meta && Object.keys(meta).length === 2 && validBasename(meta.name) && meta.bytes === job.view.bytes);
+      this.assertJob(job);
+      job.sealedHeader = data;
+      this.update(job, { status: "offered", sourceName: meta.name });
+    } catch { this.stop(job, "failed", true); }
   }
 
   async answer(id: string, accept: boolean) {
@@ -363,8 +430,10 @@ export class LanForward {
     let sentAnswer = false;
     try {
       // Must be the first awaited operation from the receiver's trusted click.
-      // Filename is private until acceptance; never use an OPFS/Blob fallback.
-      const handle = await window.showSaveFilePicker({ suggestedName: "SideSend-received.bin" });
+      // Pre-authenticated metadata is ready before the offer button is shown.
+      // Don't await a network call here: the picker needs this user activation.
+      check(validBasename(job.view.sourceName));
+      const handle = await window.showSaveFilePicker({ suggestedName: suggestedBasename(job.view.sourceName) });
       this.assertJob(job);
       await this.reserveTarget(job, handle);
       this.assertJob(job);
@@ -376,13 +445,14 @@ export class LanForward {
       }
       job.writer = writer;
       this.update(job, { status: "waiting" });
-      const material = await newPair();
-      const key = await payloadKey(job.view, material.privateKey, job.offerShare, "decrypt");
+      check(job.privateKey && job.recipientShare && job.sealedHeader);
+      const key = await payloadKey(job.view, job.privateKey, job.offerShare, "decrypt");
       this.assertJob(job);
       sentAnswer = true;
-      const response = await this.command({ t: "fwd-answer", id, accept: true, keyShare: material.share });
+      const response = await this.command({ t: "fwd-answer", id, accept: true, keyShare: job.recipientShare });
       this.assertJob(job);
       check(response.t === "fwd-receive" && response.id === id);
+      job.rate = new TransferRate(performance.now());
       this.update(job, { status: "receiving" });
       await this.receive(job, key, response.secret, writer, handle.name);
     } catch (error) {
@@ -411,9 +481,8 @@ export class LanForward {
     const mac = encode(new Uint8Array(await crypto.subtle.sign("HMAC", secret, encoder.encode("sidesend/fwd/v1\n" + matched))));
     const frame = { id: job.view.id, op, n, data, mac };
     const started = performance.now();
-    // The helper's traffic budget counts both directions. Pace even the
-    // success path so two fast local guests cannot exhaust it on a big file.
-    await pause(job.abort.signal, minimumRequestInterval);
+    // v4 pairs authenticated requests on the LAN helper. A successful frame
+    // has no fixed sleep. Only an explicit no-consumption wait can be retried.
     while (performance.now() - started < blockDeadline) {
       this.assertJob(job);
       const reply = await this.byteRequest(frame, job.abort.signal);
@@ -422,7 +491,7 @@ export class LanForward {
         check(reply.t === (op === "push" ? "stored" : "chunk"));
         return reply;
       }
-      await pause(job.abort.signal, blockPause);
+      check(Object.keys(reply).length === 1);
     }
     throw new Error("frame-timeout");
   }
@@ -431,30 +500,39 @@ export class LanForward {
     try {
       const file = job.file;
       const own = job.privateKey;
-      check(file && own);
+      check(file && own && job.sealedHeader && typeof peerKey === "string" && peerKey === job.recipientShare);
       const [key, mac] = await Promise.all([payloadKey(job.view, own, peerKey, "encrypt"), macKey(secret)]);
       const checksum = sha256.create();
       const frames = Math.ceil(job.view.bytes / chunkBytes);
       // One source pass. The authenticated SHA trailer follows all data so
       // large senders never need to pre-hash, reread, or buffer the file.
-      const metadata = encoder.encode(JSON.stringify({ name: job.view.name, bytes: job.view.bytes }));
-      check(metadata.length <= maxMetadata);
+      const header = job.sealedHeader;
       for (let n = 0; n <= frames + 1; n++) {
         this.assertJob(job);
         const start = (n - 1) * chunkBytes;
-        let block: Uint8Array<ArrayBuffer>;
-        if (!n) block = metadata;
-        else if (n > frames) block = Uint8Array.from(checksum.digest());
-        else {
-          const length = remaining(job.view, n);
-          block = new Uint8Array(await file.slice(start, start + length).arrayBuffer());
-          check(block.length === length);
-          checksum.update(block);
+        let wireData = header;
+        if (n > 0) {
+          let block: Uint8Array<ArrayBuffer>;
+          if (n > frames) block = Uint8Array.from(checksum.digest());
+          else {
+            const length = remaining(job.view, n);
+            block = new Uint8Array(await file.slice(start, start + length).arrayBuffer());
+            check(block.length === length);
+            checksum.update(block);
+          }
+          wireData = encode(new Uint8Array(await crypto.subtle.encrypt(frameCipher(job.view, n), await key(n), block)));
         }
-        const data = await crypto.subtle.encrypt(frameCipher(job.view, n), await key(n), block);
         if (n === frames + 1) job.lastFrame = true;
-        await this.frame(job, mac, "push", n, encode(new Uint8Array(data)));
-        if (n && n <= frames) this.update(job, { progress: start + block.length });
+        const ack = await this.frame(job, mac, "push", n, wireData);
+        const written = Math.min(job.view.bytes, Math.max(0, n - 1) * chunkBytes);
+        // The trusted room host attests it received the recipient's authenticated
+        // pull for n, sent only after writing frames through n−1. Bind the ACK
+        // to this transfer and sequence; it is not a final save receipt.
+        check(Object.keys(ack).length === 3 && ack.written === written);
+        const claim = encoder.encode(["sidesend/fwd/v4/written", job.view.id, n, written].join("\n"));
+        check(await crypto.subtle.verify("HMAC", mac, decode(ack.proof, 32), claim));
+        this.assertJob(job);
+        this.progress(job, written);
       }
       job.file = undefined;
       job.privateKey = undefined;
@@ -469,11 +547,9 @@ export class LanForward {
   private async receive(job: Job, key: Awaited<ReturnType<typeof payloadKey>>, secret: unknown, writer: FileSystemWritableFileStream, chosenName: string) {
     const mac = await macKey(secret);
     const meta = await this.frame(job, mac, "pull", 0);
-    const header = await crypto.subtle.decrypt(frameCipher(job.view, 0), await key(0), decode(meta.data, 17, maxMetadata + 16));
-    const metadata = JSON.parse(decoder.decode(header));
-    check(metadata && typeof metadata === "object" && Object.keys(metadata).length === 2 &&
-      typeof metadata.name === "string" && metadata.name.length <= 180 && metadata.bytes === job.view.bytes);
-    this.update(job, { sourceName: safeName(metadata.name) });
+    // Must match the identical encrypted header already authenticated for this
+    // offer and suggested in the picker, before writing even one file byte.
+    check(typeof meta.data === "string" && meta.data === job.sealedHeader);
     const checksum = sha256.create();
     const frames = Math.ceil(job.view.bytes / chunkBytes);
     let progress = 0;
@@ -488,7 +564,7 @@ export class LanForward {
       this.assertJob(job);
       checksum.update(block);
       progress += block.length;
-      this.update(job, { progress });
+      this.progress(job, progress);
     }
     const end = await this.frame(job, mac, "pull", frames + 1);
     const digest = new Uint8Array(await crypto.subtle.decrypt(frameCipher(job.view, frames + 1), await key(frames + 1), decode(end.data, 48)));

@@ -1,9 +1,11 @@
 "use client";
 
-import { useRef, useState, type ChangeEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { guestName } from "@/lib/sidesend-rtc.mjs";
 import { canChooseDestination } from "../lan-share/destination";
 import type { LanForward } from "./guest-lan-forward";
+import { activeBasename, suggestedBasename } from "./transfer-name";
+import { TRANSFER_STALL_MS } from "./transfer-rate";
 import s from "./guest.module.css";
 import f from "./guest-forward-panel.module.css";
 
@@ -17,10 +19,11 @@ function size(bytes: number) {
 }
 
 function nameForDisplay(value: string) {
-  return value.replace(/[\u0000-\u001f\u007f/\\\u202a-\u202e\u2066-\u2069]/g, "_").trim() || "接收文件";
+  return value.replace(/[\u0000-\u001f\u007f/\\\u202a-\u202e\u2066-\u2069]/g, "_") || "接收文件";
 }
 
 const statusText: Record<Transfer["status"], string> = {
+  preparing: "正在读取文件名",
   offered: "等待接收确认",
   choosing: "正在选择保存位置",
   waiting: "等待对方接收",
@@ -78,11 +81,46 @@ function SendFile({ controller, peerKey, busy, paused }: {
   </>;
 }
 
+function TransferMeter({ transfer }: { transfer: Transfer }) {
+  const { direction, status, bytes, progress, speedBps, lastProgressAt } = transfer;
+  const [stalledAt, setStalledAt] = useState<number>();
+  const accounted = Math.min(bytes, Math.max(0, progress));
+  const complete = accounted === bytes;
+  const stalled = lastProgressAt !== undefined && stalledAt === lastProgressAt;
+  const liveSpeed = speedBps !== undefined && Number.isFinite(speedBps) && speedBps > 0 ? speedBps : undefined;
+  const rateState = complete ? "finalizing" : stalled ? "stalled" : liveSpeed ? "live" : "measuring";
+  const percentage = bytes === 0 ? 100 : Math.min(complete ? 100 : 99, Math.round(accounted / bytes * 100));
+
+  useEffect(() => {
+    if (lastProgressAt === undefined || complete) return;
+    // An idle display still expires even if the control channel has no events.
+    // This changes only this row; it never polls the host.
+    const timer = window.setTimeout(() => setStalledAt(lastProgressAt),
+      Math.max(0, Math.ceil(lastProgressAt + TRANSFER_STALL_MS - performance.now())));
+    return () => window.clearTimeout(timer);
+  }, [complete, lastProgressAt]);
+
+  const incoming = direction === "incoming";
+  return <>
+    <progress aria-label={statusText[status]} max={100} value={percentage} />
+    <p className={f.progressDetails}>
+      <span data-testid="forward-progress" title={incoming ? "已写入，仍须校验后才能保存" : "对方浏览器已写入的数据，仍须校验后才能保存"}>
+        {incoming ? "已写入" : "已发送"} {size(accounted)} / {size(bytes)} · {percentage}%
+      </span>
+      <span data-testid="forward-speed" data-rate-state={rateState}>
+        {complete ? incoming ? "等待校验与保存" : "等待对方保存"
+          : stalled ? incoming ? "等待数据或写入" : "等待对方接收或写入"
+          : liveSpeed ? `约 ${liveSpeed < 1 ? "<1 B" : size(Math.round(liveSpeed))}/s` : "测速中…"}
+      </span>
+    </p>
+  </>;
+}
+
 function TransferRow({ controller, transfer, paused, canReceive }: {
   controller: LanForward; transfer: Transfer; paused: boolean; canReceive: boolean;
 }) {
   const [hint, setHint] = useState("");
-  const { direction, id, peer, bytes, progress, status, name, sourceName } = transfer;
+  const { direction, id, peer, bytes, status, name, sourceName } = transfer;
   const incoming = direction === "incoming";
   const needsAnswer = incoming && status === "offered";
   const label = paused && isActive(transfer) && status !== "committing" ? "连接恢复前暂停"
@@ -90,9 +128,8 @@ function TransferRow({ controller, transfer, paused, canReceive }: {
     : !incoming && status === "declined" ? "对方未接收" : statusText[status];
   const saved = status === "received" || status === "saved-unconfirmed";
   const displayName = (!incoming || saved) && name ? nameForDisplay(name) : undefined;
-  const originalName = incoming && !["offered", "choosing", "waiting", "declined"].includes(status) && sourceName
+  const originalName = incoming && sourceName
     ? nameForDisplay(sourceName) : undefined;
-  const percentage = Math.min(100, Math.max(0, Math.round((Number.isFinite(progress) && bytes > 0) ? progress / bytes * 100 : 0)));
 
   function answer(accept: boolean) {
     setHint("");
@@ -110,15 +147,16 @@ function TransferRow({ controller, transfer, paused, canReceive }: {
         : <strong dir="auto">{displayName}</strong>)}
       {originalName && originalName !== displayName && <p>来源文件名：<strong dir="auto">{originalName}</strong></p>}
       <p role="status">{label}</p>
-      {(status === "sending" || status === "receiving") && <progress
-        aria-label={statusText[status]} max={100} value={percentage} />}
+      {!paused && (status === "sending" || status === "receiving") && <TransferMeter transfer={transfer} />}
       {hint && <p className={s.notice} role="status">{hint}</p>}
     </div>
     {needsAnswer && <>
       <p>{canReceive
-        ? "选好位置才开始接收。请与对方确认文件名和扩展名，并在保存窗口填写；取消选择不会接收文件内容。"
+        ? "保存窗口默认使用来源文件名，你也可以改名。选好位置才开始接收；取消不会传输文件内容。"
         : "此浏览器不能直接保存到所选位置，无法接收文件。请用桌面 Chrome 或 Edge 打开本页，加入同一房间后请对方重新发送。"}
       </p>
+      {sourceName && suggestedBasename(sourceName) !== sourceName &&
+        <p>{activeBasename(sourceName) ? "这个扩展名可能运行代码，默认建议加上 .download；请核实来源后再决定保存名称。" : "这个文件名不能在当前系统原样保存。请在保存窗口确认或修改建议名称。"}</p>}
       <div className={s.actions}>
         <button type="button" data-testid="forward-reject"
           onClick={() => paused ? controller.cancel(id) : answer(false)}>{paused ? "取消接收" : "拒绝"}</button>

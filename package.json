@@ -1,6 +1,6 @@
 {
   "name": "innosage-tools",
-  "version": "0.1.29",
+  "version": "0.1.31",
   "type": "module",
   "private": true,
   "scripts": {
@@ -10,6 +10,7 @@
     "postbuild": "node scripts/tools-export.mjs",
     "start": "next start",
     "lint": "oxlint && eslint",
+    "test:sidesend-rate": "node --experimental-strip-types --test scripts/sidesend-transfer-rate.test.ts",
     "test:seo": "node scripts/verify-seo.mjs",
     "test:byos-sync": "npm --prefix spikes/byos-sync test",
     "test:byos-remediation": "npm --prefix spikes/byos-remediation test",
