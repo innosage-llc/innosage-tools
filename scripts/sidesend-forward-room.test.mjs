@@ -179,7 +179,7 @@ test('consent after RTC pairing, opaque encrypted exact chunks, authenticated bi
 });
 
 test('reject and cancel clear pending state; one transfer cap and expired offer cannot release a capability',async t=>{
-  const start=performance.now();
+  const start=Math.trunc(performance.now());
   let shift=0;
   t.mock.method(performance,'now',()=>start+shift);
   await fixture(async request=>{
@@ -241,7 +241,7 @@ test('hard cap four pending transfers across distinct pair relations, freed by c
 });
 
 test('global membership leave and transfer idle timeout reclaim raw capabilities and queued bytes',async t=>{
-  const base=performance.now();
+  const base=Math.trunc(performance.now());
   let advance=0;
   t.mock.method(performance,'now',()=>base+advance);
   await fixture(async request=>{
@@ -270,5 +270,14 @@ test('global membership leave and transfer idle timeout reclaim raw capabilities
     assert.deepEqual(await b.poll(),{t:'left',id:a.id});
     assert.deepEqual(await b.poll(),{t:'fwd-result',id:left.id,ok:false});
     assert.equal((await request('/v1/forward',frame(left.id,'pull',0,'',left.recv))).status,403);
+  });
+});
+
+test('legacy fallback keeps its original file limit',async()=>{
+  await fixture(async request=>{
+    const pair=await paired(request,false);
+    await enable(pair);
+    await pair.a.send({t:'fwd-offer',key:pair.key,bytes:64*1024**2+1,keyShare:point()[1]},400);
+    assert.deepEqual(await pair.b.poll(),{t:'pong'});
   });
 });

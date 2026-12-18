@@ -2,36 +2,41 @@
 
 import { useRef, useState, type ChangeEvent } from "react";
 import { guestName } from "@/lib/sidesend-rtc.mjs";
+import { canChooseDestination } from "../lan-share/destination";
 import type { LanForward } from "./guest-lan-forward";
 import s from "./guest.module.css";
 import f from "./guest-forward-panel.module.css";
 
-const limit = 64 * 1024 * 1024;
 type Transfer = LanForward["view"]["transfers"][number];
 
 function size(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
+  if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MiB`;
+  return `${(bytes / 1024 ** 3).toFixed(2)} GiB`;
 }
 
 function nameForDisplay(value: string) {
-  return value.slice(0, 180).replace(/[\u0000-\u001f\u007f/\\\u202a-\u202e\u2066-\u2069]/g, "_").trim() || "接收文件";
+  return value.replace(/[\u0000-\u001f\u007f/\\\u202a-\u202e\u2066-\u2069]/g, "_").trim() || "接收文件";
 }
 
 const statusText: Record<Transfer["status"], string> = {
   offered: "等待接收确认",
+  choosing: "正在选择保存位置",
   waiting: "等待对方接收",
   sending: "正在发送",
   receiving: "正在接收并校验",
-  received: "校验通过，可以保存",
-  delivered: "对方已收到",
+  committing: "正在完成保存，请勿关闭网页",
+  received: "已校验并保存到所选位置",
+  "saved-unconfirmed": "文件已保存到所选位置，但未能确认房主收到保存回执。无需再次保存。",
+  delivered: "对方已保存",
+  "delivery-unknown": "未收到保存回执，对方可能已经保存。重新发送前请先与对方确认。",
   declined: "未接收",
   failed: "未完成",
 };
 
 function isActive(transfer: Transfer) {
-  return ["offered", "waiting", "sending", "receiving"].includes(transfer.status);
+  return ["offered", "choosing", "waiting", "sending", "receiving", "committing"].includes(transfer.status);
 }
 
 function SendFile({ controller, peerKey, busy, paused }: {
@@ -48,8 +53,8 @@ function SendFile({ controller, peerKey, busy, paused }: {
     const file = files?.length === 1 ? files[0] : undefined;
     input.value = "";
     if (disabled || inFlight.current || !files) return;
-    if (!file || file.webkitRelativePath || file.size > limit) {
-      setHint("请只选一个不超过 64 MiB 的文件，不支持文件夹。");
+    if (!file || file.webkitRelativePath) {
+      setHint("请一次只选一个文件，不支持文件夹。");
       return;
     }
     inFlight.current = true;
@@ -73,54 +78,56 @@ function SendFile({ controller, peerKey, busy, paused }: {
   </>;
 }
 
-function TransferRow({ controller, transfer, paused, archived }: {
-  controller: LanForward; transfer: Transfer; paused: boolean; archived: boolean;
+function TransferRow({ controller, transfer, paused, canReceive }: {
+  controller: LanForward; transfer: Transfer; paused: boolean; canReceive: boolean;
 }) {
-  const [acting, setActing] = useState(false);
   const [hint, setHint] = useState("");
-  const active = useRef(false);
-  const { direction, id, peer, bytes, progress, status, name, url } = transfer;
+  const { direction, id, peer, bytes, progress, status, name, sourceName } = transfer;
   const incoming = direction === "incoming";
   const needsAnswer = incoming && status === "offered";
-  const label = paused && isActive(transfer) ? "连接恢复前暂停"
+  const label = paused && isActive(transfer) && status !== "committing" ? "连接恢复前暂停"
     : incoming && status === "waiting" ? "正在准备接收"
     : !incoming && status === "declined" ? "对方未接收" : statusText[status];
-  const verified = incoming && status === "received" && typeof url === "string" && url.startsWith("blob:");
-  const displayName = (incoming ? verified : true) && name ? nameForDisplay(name) : undefined;
+  const saved = status === "received" || status === "saved-unconfirmed";
+  const displayName = (!incoming || saved) && name ? nameForDisplay(name) : undefined;
+  const originalName = incoming && !["offered", "choosing", "waiting", "declined"].includes(status) && sourceName
+    ? nameForDisplay(sourceName) : undefined;
   const percentage = Math.min(100, Math.max(0, Math.round((Number.isFinite(progress) && bytes > 0) ? progress / bytes * 100 : 0)));
 
-  async function act(run: () => unknown) {
-    if (active.current) return;
-    active.current = true;
-    setActing(true);
+  function answer(accept: boolean) {
     setHint("");
-    try { await run(); }
-    catch { setHint("操作未完成，请确认房主电脑仍在线。"); }
-    finally { active.current = false; setActing(false); }
+    // Call in the click stack so the native save picker retains user activation.
+    // The controller sets "choosing" synchronously; cancel remains independent.
+    void controller.answer(id, accept).catch(() => setHint("操作未完成，请检查连接和保存位置。"));
   }
 
   return <li className={`${s.row} ${f.transfer}`} data-testid={incoming ? "forward-offer" : "forward-transfer"}
     data-status={status} data-direction={direction}>
     <div className={f.description}>
       <p>{incoming ? `${guestName(peer)} 发来` : `发送给 ${guestName(peer)}`}一个文件 · {size(bytes)}</p>
-      {displayName && <strong dir="auto">{displayName}</strong>}
+      {displayName && (incoming
+        ? <p>保存为：<strong dir="auto">{displayName}</strong></p>
+        : <strong dir="auto">{displayName}</strong>)}
+      {originalName && originalName !== displayName && <p>来源文件名：<strong dir="auto">{originalName}</strong></p>}
       <p role="status">{label}</p>
       {(status === "sending" || status === "receiving") && <progress
         aria-label={statusText[status]} max={100} value={percentage} />}
       {hint && <p className={s.notice} role="status">{hint}</p>}
     </div>
-    {needsAnswer && <div className={s.actions}>
-      <button type="button" data-testid="forward-reject" disabled={acting}
-        onClick={() => void act(() => paused ? controller.cancel(id) : controller.answer(id, false))}>{paused ? "取消接收" : "拒绝"}</button>
-      <button type="button" className={s.primary} data-testid="forward-accept" disabled={acting || paused}
-        onClick={() => { if (!paused) void act(() => controller.answer(id, true)); }}>接收文件</button>
-    </div>}
-    {isActive(transfer) && !needsAnswer && <button type="button" data-testid="forward-cancel"
-      disabled={acting} onClick={() => void act(() => controller.cancel(id))}>取消传输</button>}
-    {verified && <div className={s.actions}>
-      <a data-testid="forward-save" href={url} download={displayName || "接收文件"} className={s.button}>保存文件</a>
-      {archived && <button type="button" data-testid="forward-dismiss" onClick={() => controller.cancel(id)}>清除临时副本</button>}
-    </div>}
+    {needsAnswer && <>
+      <p>{canReceive
+        ? "选好位置才开始接收。请与对方确认文件名和扩展名，并在保存窗口填写；取消选择不会接收文件内容。"
+        : "此浏览器不能直接保存到所选位置，无法接收文件。请用桌面 Chrome 或 Edge 打开本页，加入同一房间后请对方重新发送。"}
+      </p>
+      <div className={s.actions}>
+        <button type="button" data-testid="forward-reject"
+          onClick={() => paused ? controller.cancel(id) : answer(false)}>{paused ? "取消接收" : "拒绝"}</button>
+        {canReceive && <button type="button" className={s.primary} data-testid="forward-accept" disabled={paused}
+          onClick={() => { if (!paused) answer(true); }}>接收并选择保存位置</button>}
+      </div>
+    </>}
+    {isActive(transfer) && !needsAnswer && status !== "committing" &&
+      <button type="button" data-testid="forward-cancel" onClick={() => controller.cancel(id)}>取消传输</button>}
   </li>;
 }
 
@@ -128,13 +135,17 @@ export default function GuestForwardPanel({ controller, paused = false, archived
   controller: LanForward; paused?: boolean; archived?: boolean;
 }) {
   const { peers, transfers, notice } = controller.view;
+  const canReceive = canChooseDestination();
   if (!peers.length && !transfers.length && !notice) return null;
 
-  return <section className={f.panel} aria-label={archived ? "已校验的本地文件" : "向局域网设备发送文件"}>
-    <h2>{archived ? "已接收的文件" : "向附近设备发送文件"}</h2>
-    {archived ? <p>房间已结束。以下文件已完成校验，仍可保存在此设备。离开或刷新此页会清除临时副本。</p> : <>
-      <p>选中文件后会向对应设备发出请求。对方同意后，文件才会加密并经房主电脑内存转发，不上传云端，房主脚本不写文件。接收方校验通过后可以保存。</p>
+  return <section className={f.panel} aria-label={archived ? "本次传输记录" : "向局域网设备发送文件"}>
+    <h2>{archived ? "本次传输记录" : "向附近设备发送文件"}</h2>
+    {archived ? <p>房间已结束。已保存的文件仍在所选位置。</p> : <>
+      <p>选中文件后会向对应设备发出请求。对方选好保存位置后，文件才会分块加密，经房主电脑内存转发。房主脚本不写入磁盘，文件不上传云端。接收方校验通过后自动完成保存。</p>
       <p>只在信任房主、对方和当前 Wi-Fi 时使用。先当面核对设备代号，它不代表身份已验证。传输时保持房主电脑与双方网页开启。</p>
+      <p>房间从开启起最多 30 分钟。传大文件前请确认剩余时间和磁盘空间；时间不够可先请房主重新开房。中断不续传。</p>
+      {!canReceive && !transfers.some(t => t.direction === "incoming" && t.status === "offered") &&
+        <p className={s.notice}>此浏览器只能发送，不能选择保存位置。接收文件请用支持此功能的桌面 Chrome 或 Edge。</p>}
     </>}
     {notice && <p role="status" className={s.notice}>{notice}</p>}
     {!archived && peers.map(peer => <section className={f.peer} data-testid="forward-peer" key={peer.key}
@@ -146,7 +157,7 @@ export default function GuestForwardPanel({ controller, paused = false, archived
       </div>
     </section>)}
     {transfers.length > 0 && <ul className={f.transfers} aria-label="文件传输">
-      {transfers.map(transfer => <TransferRow key={transfer.id} controller={controller} transfer={transfer} paused={paused} archived={archived} />)}
+      {transfers.map(transfer => <TransferRow key={transfer.id} controller={controller} transfer={transfer} paused={paused} canReceive={canReceive} />)}
     </ul>}
   </section>;
 }

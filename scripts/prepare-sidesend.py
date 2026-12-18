@@ -18,7 +18,7 @@ with ZipFile(target, "w") as archive:
 print(target.name)
 
 lan_host = root / "extensions" / "sidesend-lan-host"
-lan_version = "0.3.6"
+lan_version = "0.3.7"
 support = [lan_host / name for name in ("room.mjs", "mdns.mjs", "lan-link.mjs")]
 support += [root / "lib" / "sidesend-sdp.mjs"]
 modules = {path.name: path.read_text() for path in support}
