@@ -4,8 +4,13 @@ export type LanInvitation = { ip: string; key: string; token: string; until: num
 export type LanLocator = { ip: string; kind: "short" };
 export type LanJoin = LanInvitation | LanLocator;
 export type LanLinkTransport = (path: "hello" | "session" | "forward", body: string | undefined, signal: AbortSignal, max: number) => Promise<Record<string, unknown>>;
+export class LanLinkRequestError extends Error {
+  constructor(readonly kind: "network" | "protocol" | "status", readonly status?: number) {
+    super("local-transport-" + kind);
+  }
+}
 const bridge = "/tools/sidesend-link/";
-const bridgeScript = bridge + "bridge-sw.js?v=production-1";
+const bridgeScript = bridge + "bridge-sw.js?v=host-only-2";
 const framePattern = /^\/tools\/sidesend-link\/[a-f0-9]{32}\.html$/;
 const fail = "这个邀请链接无法建立本地连接。请确认房间与链接未过期、双方在同一个可信 Wi‑Fi，并回应本站的浏览器本地网络权限提示。不会改用云端。";
 
@@ -134,18 +139,23 @@ export async function openLanLinkTransport(invitation: LanJoin, outer: AbortSign
     function abort() {
       try { channel.port1.postMessage({t:"cancel",id}); } catch {}
       done();
-      reject(new Error(fail));
+      reject(new LanLinkRequestError(closed ? "protocol" : "network"));
     }
     function receive(value: unknown) {
       if (!value || typeof value !== "object" || !("id" in value) || value.id !== id) return;
       done();
       try {
+        if ("t" in value && value.t === "network") throw new LanLinkRequestError("network");
+        if ("t" in value && value.t === "status" && "status" in value && typeof value.status === "number" &&
+            Number.isInteger(value.status) && value.status >= 400 && value.status <= 599) {
+          throw new LanLinkRequestError("status", value.status);
+        }
         if (!("t" in value) || value.t !== "response" || !("body" in value) || typeof value.body !== "string" ||
             new TextEncoder().encode(value.body).length > max) throw new Error(fail);
         const result = JSON.parse(value.body);
         if (!result || typeof result !== "object" || Array.isArray(result)) throw new Error(fail);
         resolve(result);
-      } catch { reject(new Error(fail)); }
+      } catch (error) { reject(error instanceof LanLinkRequestError ? error : new LanLinkRequestError("protocol")); }
     }
     pending.set(id,{receive,abort,forward});
     signal.addEventListener("abort",abort,{once:true});

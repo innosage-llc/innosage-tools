@@ -25,6 +25,8 @@ const maxFile = 64 * 1024 * 1024;
 const partSize = 98_304;
 const cap = 8;
 const inviteLife = 8 * 60_000;
+const pollRetryWindow = 12_000;
+const hostRoute = 'host-only-v2';
 const privateV4 = ip => isIPv4(ip) && /^(10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(ip);
 const is = (o, ...keys) => o && typeof o === 'object' && !Array.isArray(o) && Object.keys(o).length === keys.length && keys.every(k => Object.hasOwn(o, k));
 
@@ -60,10 +62,11 @@ function readRequest(req, max = limit) {
   });
 }
 
-export function createRoom({ sameSubnet, validateSdp, refused = () => {}, life = 1_800_000, inviteAddress, forward = false, short = false, site = 'staging' } = {}) {
+export function createRoom({ sameSubnet, validateSdp, refused = () => {}, life = 1_800_000, inviteAddress, forward = false, hostOnly = false, short = false, site = 'staging' } = {}) {
   const { origin, origins } = siteConfig(site);
   const entry = origin + '/tools/sidesend';
-  forward = forward === true;
+  hostOnly = hostOnly === true;
+  forward = hostOnly || forward === true;
   if (inviteAddress !== undefined && !privateV4(inviteAddress)) throw Error('invalid invite address');
   const inviteHost = inviteAddress ? inviteAddress + ':' + PORT : null;
   // Match the hosted link transport: canonical private dotted IPv4 with a
@@ -133,7 +136,10 @@ export function createRoom({ sameSubnet, validateSdp, refused = () => {}, life =
   function clearTransfer(x) {
     transfers.delete(x.id);
     if (x.pair.transfer === x.id) x.pair.transfer = null;
-    for (const peer of [x.sender, x.recipient]) peer.events = peer.events.filter(e => e.id !== x.id);
+    for (const peer of [x.sender, x.recipient]) {
+      peer.events = peer.events.filter(e => e.id !== x.id);
+      if (peer.pollRetry?.transfer === x.id) peer.pollRetry = undefined;
+    }
     x.senderSecret?.fill(0);
     x.recipientSecret?.fill(0);
     x.frame?.fill(0);
@@ -150,7 +156,14 @@ export function createRoom({ sameSubnet, validateSdp, refused = () => {}, life =
   function controlForward(p, msg) {
     const busy = { t: 'fwd-busy' };
     const pong = { t: 'pong' };
-    if (msg.t === 'fwd-enable' && is(msg, 't', 'key', 'id')) {
+    if (hostOnly && msg.t === 'fwd-reset' && is(msg, 't')) {
+      for (const x of transfers.values()) {
+        if (!ready(p)) break;
+        if (x.sender === p || x.recipient === p) finishTransfer(x, [x.sender === p ? x.recipient : x.sender]);
+      }
+      return { t: ready(p) ? 'fwd-reset-done' : 'end' };
+    }
+    if (!hostOnly && msg.t === 'fwd-enable' && is(msg, 't', 'key', 'id')) {
       const pair = pairs.get(msg.key);
       const peer = otherPeer(p, pair);
       if (!peer || peer.id !== msg.id) throw Error('pair');
@@ -267,6 +280,7 @@ export function createRoom({ sameSubnet, validateSdp, refused = () => {}, life =
     const was = ready(p);
     p.state = state;
     p.events.length = 0;
+    p.pollRetry = undefined;
     for (const [key, e] of pairs) {
       if (e.caller !== p.id && e.callee !== p.id) continue;
       pairs.delete(key);
@@ -276,6 +290,7 @@ export function createRoom({ sameSubnet, validateSdp, refused = () => {}, life =
     if (was) for (const other of members.values()) {
       if (!ready(other)) continue;
       other.events = other.events.filter(event => event.id !== p.id);
+      if (other.pollRetry?.peer === p.id) other.pollRetry = undefined;
       const at = other.events[0]?.t === 'approved' ? 1 : 0;
       if (other.events.length < 24) other.events.splice(at, 0, { t: 'left', id: p.id });
       else drop(other); // Never hide revocation on a full queue.
@@ -289,6 +304,7 @@ export function createRoom({ sameSubnet, validateSdp, refused = () => {}, life =
       }
     }
     for (const [key, p] of members) {
+      if (p.pollRetry && now >= p.pollRetry.until) p.pollRetry = undefined;
       if (!alive() || performance.now() - p.last >= 22_000) {
         drop(p);
         members.delete(key);
@@ -305,7 +321,7 @@ export function createRoom({ sameSubnet, validateSdp, refused = () => {}, life =
       return invite ? { t: 'host-share', ...invite } : { t: 'host-share-denied' };
     }
     if (forward && ready(p) && typeof msg?.t === 'string' && msg.t.startsWith('fwd-')) return controlForward(p, msg);
-    if (!ready(p) || !is(msg, 't', 'id', 'key', 'sdp') || !uuid.test(msg.id) || !uuid.test(msg.key) || (!validateSdp || !validateSdp(msg.sdp))) throw Error('signal');
+    if (hostOnly || !ready(p) || !is(msg, 't', 'id', 'key', 'sdp') || !uuid.test(msg.id) || !uuid.test(msg.key) || (!validateSdp || !validateSdp(msg.sdp))) throw Error('signal');
     const pair = pairs.get(msg.key);
     const target = [...members.values()].find(other => other.id === msg.id);
     if (!pair || !ready(target)) throw Error('pair');
@@ -329,9 +345,14 @@ export function createRoom({ sameSubnet, validateSdp, refused = () => {}, life =
       if (p === other || !ready(other)) continue;
       if (p.events.length >= 24 || other.events.length >= 24) continue;
       const key = randomUUID();
-      pairs.set(key, { caller: p.id, callee: other.id, offered: false, enabled: new Set() });
-      push(p, { t: 'pair', caller: true, id: other.id, key });
-      push(other, { t: 'pair', caller: false, id: p.id, key });
+      pairs.set(key, { caller: p.id, callee: other.id, offered: false, enabled: new Set(), forwardReady: hostOnly });
+      if (hostOnly) {
+        push(p, { t: 'fwd-ready', id: other.id, key });
+        push(other, { t: 'fwd-ready', id: p.id, key });
+      } else {
+        push(p, { t: 'pair', caller: true, id: other.id, key });
+        push(other, { t: 'pair', caller: false, id: p.id, key });
+      }
     }
   }
 
@@ -380,7 +401,7 @@ export function createRoom({ sameSubnet, validateSdp, refused = () => {}, life =
       return reply(200);
     }
     if (req.method !== verb) return reply(405);
-    if (verb === 'GET') return reply(200, { v: 1, key, admission: 'auto', ...(forward ? {forward: 'lan-only-v1'} : {}) });
+    if (verb === 'GET') return reply(200, { v: 1, key, admission: 'auto', ...(forward ? {forward: hostOnly ? hostRoute : 'lan-only-v1'} : {}) });
     const max = forwarding ? forwardLimit : limit;
     if (req.headers['content-type'] !== 'application/json' ||
         (req.headers['content-length'] && Number(req.headers['content-length']) > max)) return reply(415);
@@ -398,7 +419,17 @@ export function createRoom({ sameSubnet, validateSdp, refused = () => {}, life =
       sweep();
       let member = members.get(wire.key);
       if (!member && (wire.seq !== 0 || members.size >= cap || used.size >= 256 || used.has(wire.key))) return reply(409);
-      if (member && (wire.seq !== member.next || member.numeric !== numeric || (forward && (member.address !== req.socket.remoteAddress || member.origin !== req.headers.origin)))) return reply(409);
+      if (member && (member.numeric !== numeric || (forward && (member.address !== req.socket.remoteAddress || member.origin !== req.headers.origin)))) return reply(409);
+      if (member && wire.seq !== member.next) {
+        const saved = member.pollRetry;
+        // Exact replay of the last already-authenticated read-only poll only.
+        // No new decryption/encryption, event consumption or lease refresh.
+        if (hostOnly && ready(member) && saved?.seq === wire.seq && wire.seq === member.next - 1 &&
+            performance.now() < saved.until && ciphertext.length === saved.request.length && timingSafeEqual(ciphertext, saved.request)) {
+          return reply(200, saved.response);
+        }
+        return reply(409);
+      }
       if (!member) {
         const shared = room.computeSecret(remote);
         const salt = Buffer.concat([publicKey, remote]);
@@ -412,20 +443,27 @@ export function createRoom({ sameSubnet, validateSdp, refused = () => {}, life =
       const decipher = createDecipheriv('aes-256-gcm', member.reqKey, iv);
       decipher.setAuthTag(ciphertext.subarray(-16));
       const msg = JSON.parse(Buffer.concat([decipher.update(ciphertext.subarray(0,-16)), decipher.final()]).toString('utf8'));
+      member.pollRetry = undefined;
       let response;
       if (member.state === 'new') {
         if (!canApply(msg, numeric)) return reply(403);
         members.set(wire.key, member);
         used.add(wire.key);
         admit(member);
-        response = { t: 'ready', id: member.id, until,
+        response = { t: 'ready', id: member.id, until, ...(hostOnly ? { route: hostRoute } : {}),
           ...(short && member.address === inviteAddress ? { shortAddress: inviteAddress } : {}) };
       } else response = handle(member, msg);
       member.next++;
       if (ready(member)) member.last = performance.now();
       const cipher = createCipheriv('aes-256-gcm', member.resKey, iv);
       const data = Buffer.concat([cipher.update(JSON.stringify(response)), cipher.final(), cipher.getAuthTag()]);
-      reply(200,{ seq: wire.seq, data: data.toString('base64url') });
+      const encrypted = { seq: wire.seq, data: data.toString('base64url') };
+      if (hostOnly && ready(member) && msg.t === 'poll' && is(msg, 't')) {
+        member.pollRetry = { seq: wire.seq, request: ciphertext, response: encrypted, until: performance.now() + pollRetryWindow,
+          peer: response.t === 'fwd-ready' ? response.id : undefined,
+          transfer: response.t === 'fwd-offer' || response.t === 'fwd-send' ? response.id : undefined };
+      }
+      reply(200, encrypted);
       // Keep the used session key until room shutdown to prevent seq 0 replay.
     } catch {
       refused();

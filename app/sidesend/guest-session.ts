@@ -5,7 +5,7 @@ import { direct, guestName, packet, roomLease, signaling, validId, type Link } f
 export type DiscoveryStage = "connecting" | "waiting" | "checking";
 
 export type GuestState = {
-  phase: "finding" | "found" | "pending" | "joined" | "closed";
+  phase: "finding" | "found" | "pending" | "joined" | "reconnecting" | "closed";
   self: string;
   room: string;
   peers: { id: string; name: string; channel: RTCDataChannel; live: () => boolean }[];

@@ -46,7 +46,8 @@ function syntheticRoom(kind, calls, scopeOrigin = origin) {
     const respond = body => route.fulfill({ json: body, headers: {'Access-Control-Allow-Origin': scopeOrigin} });
     if (isHello) {
       const reply = { v: 1, key: hostRaw.toString('base64url') };
-      if (kind !== 'old') reply.admission = 'auto';
+      reply.admission = 'auto';
+      reply.forward = kind === 'old' ? 'lan-only-v1' : 'host-only-v2';
       return respond(reply);
     }
     const envelope = request.postDataJSON();
@@ -68,7 +69,7 @@ function syntheticRoom(kind, calls, scopeOrigin = origin) {
       : kind === 'production' && actual.t === 'host-share' ? 'host-share'
       : actual.t === 'leave' ? 'leave' : 'poll';
     assert.deepEqual(actual, { t: expected });
-    let reply = expected === 'apply' ? {t:'ready', id, until: Date.now() + 60_000,
+    let reply = expected === 'apply' ? {t:'ready', id, until: Date.now() + 60_000, route: kind === 'wrong-mode' ? 'lan-only-v1' : 'host-only-v2',
       ...(kind === 'production' ? {shortAddress:fixtureAddress} : {})}
       : expected === 'leave' ? {t:'end'} : envelope.seq === 1 ? {t:'approved'} : {t:'pong'};
     if(expected === 'host-share') {
@@ -166,7 +167,7 @@ try {
       await item.getByText('此设备', {exact:false}).waitFor();
       assert.match(await item.innerText(), /此设备/);
       assert.doesNotMatch(await p.getByTestId('lan-host-'+other).innerText(), /此设备/);
-      const script = os === 'mac' ? 'sidesend-lan-mac-0.3.5.zip' : 'sidesend-host-0.3.5.cmd';
+      const script = os === 'mac' ? 'sidesend-lan-mac-0.3.6.zip' : 'sidesend-host-0.3.6.cmd';
       assert.equal(await item.getAttribute('href'), '/tools/'+script);
       if (simulated) assert.equal(hash(await readFile('out/'+script)), hash(await readFile('public/'+script)));
       else {
@@ -192,7 +193,7 @@ try {
   }
 
   for (const [kind, permission] of [
-    ['denied','denied'], ['cancelled','prompt'], ['old','granted'], ['rotated','granted'], ['delayed','prompt'],
+    ['denied','denied'], ['cancelled','prompt'], ['old','granted'], ['rotated','granted'], ['wrong-mode','granted'], ['delayed','prompt'],
   ]) {
     const { page, calls, clean } = await setup({ width: 390, permission, kind });
     assert.deepEqual(calls, [], 'No discovery before user opt-in');
@@ -214,7 +215,7 @@ try {
       await page.getByTestId('leave').click();
       assert.equal(await page.getByTestId('sidesend').getAttribute('data-phase'),'idle');
     } else {
-      await page.getByTestId('sidesend-notice').filter({hasText: kind === 'rotated' ? 'D2' : 'D1'}).waitFor();
+      await page.getByTestId('sidesend-notice').filter({hasText: ['rotated','wrong-mode'].includes(kind) ? 'D2' : 'D1'}).waitFor();
       assert.deepEqual(calls, kind === 'denied' ? [] : kind === 'old' ? ['GET'] : ['GET','POST']);
     }
     assert.equal(await page.getByTestId('lan-fingerprint').count(),0);
@@ -315,8 +316,8 @@ try {
     });
     const mac=page.getByTestId('lan-host-mac');
     await mac.getByText('此设备',{exact:false}).waitFor();
-    assert.equal(await mac.getAttribute('href'),'/tools/sidesend-lan-mac-prod-0.3.5.zip');
-    assert.equal(await page.getByTestId('lan-host-windows').getAttribute('href'),'/tools/sidesend-host-prod-0.3.5.cmd');
+    assert.equal(await mac.getAttribute('href'),'/tools/sidesend-lan-mac-prod-0.3.6.zip');
+    assert.equal(await page.getByTestId('lan-host-windows').getAttribute('href'),'/tools/sidesend-host-prod-0.3.6.cmd');
     assert.equal(await page.getByTestId('extension-fallback').count(),0);
     assert.deepEqual(calls,[]);
     await page.getByTestId('discover').click();

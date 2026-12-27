@@ -138,6 +138,15 @@ export class LanForward {
     private readonly publish: () => void,
   ) {}
 
+  private generation = 0;
+
+  // Preserve completed saves. Abort unverified local jobs immediately and
+  // invalidate any async file-selection work started before the interruption.
+  interrupt() {
+    this.generation++;
+    for (const job of this.jobs.values()) this.stop(job, "failed");
+  }
+
   get view(): LanForwardView {
     return {
       peers: [...this.peers].map(([id, key]) => ({ id, key })),
@@ -213,11 +222,14 @@ export class LanForward {
     this.publish();
   }
 
-  dispose() {
-    if (this.disposed) return;
+  dispose(keepVerified = false) {
+    if (this.disposed && keepVerified) return;
     this.disposed = true;
-    for (const job of this.jobs.values()) this.cleanup(job);
-    this.jobs.clear();
+    for (const [id, job] of this.jobs) {
+      const keep = keepVerified && job.view.status === "received" && Boolean(job.view.url);
+      this.cleanup(job, keep);
+      if (!keep) this.jobs.delete(id);
+    }
     this.peers.clear();
     this.opening.clear();
     this.notice = "";
@@ -233,23 +245,24 @@ export class LanForward {
       return this.complain("转发队列已满，请等现有传输完成。");
     }
     this.opening.add(key);
+    const generation = this.generation;
     this.notice = "";
     let offered: string | undefined;
     try {
       const name = safeName(file.name);
       const material = await newPair();
-      check(!this.disposed && this.live() && this.peers.get(peer) === key);
+      check(generation === this.generation && !this.disposed && this.live() && this.peers.get(peer) === key);
       const response = await this.command({ t: "fwd-offer", key, bytes: file.size, keyShare: material.share });
       if (response.t === "fwd-busy") return this.complain("房主中转队列已满，请稍后重试。");
       check(response.t === "fwd-offered" && validId(response.id));
       offered = response.id;
-      check(!this.disposed && this.live() && this.peers.get(peer) === key && !this.jobs.has(offered) && this.makeRoom());
+      check(generation === this.generation && !this.disposed && this.live() && this.peers.get(peer) === key && !this.jobs.has(offered) && this.makeRoom());
       this.jobs.set(offered, { abort: new AbortController(), pair: key, file, privateKey: material.privateKey,
         view: { id: offered, peer, direction: "outgoing", bytes: file.size, progress: 0, status: "waiting", name },
       });
       this.publish();
     } catch {
-      if (offered && !this.disposed && this.live() && !this.jobs.has(offered)) {
+      if (generation === this.generation && offered && !this.disposed && this.live() && !this.jobs.has(offered)) {
         void this.command({ t: "fwd-cancel", id: offered }).catch(() => {});
       }
       this.complain(failure);
@@ -337,12 +350,12 @@ export class LanForward {
 
   cancel(id: string) {
     const job = this.jobs.get(id);
-    if (!job || this.disposed) return;
+    if (!job) return;
     if (job.view.status === "received") {
       this.cleanup(job);
       this.jobs.delete(id);
       this.publish();
-    } else this.stop(job, "failed", true);
+    } else if (!this.disposed) this.stop(job, "failed", true);
   }
 
   private async frame(job: Job, secret: CryptoKey, op: "push" | "pull", n: number, data = "") {
@@ -355,8 +368,7 @@ export class LanForward {
     await pause(job.abort.signal, minimumRequestInterval);
     while (performance.now() - started < blockDeadline) {
       this.assertJob(job);
-      const signal = AbortSignal.any([job.abort.signal, AbortSignal.timeout(5000)]);
-      const reply = await this.byteRequest(frame, signal);
+      const reply = await this.byteRequest(frame, job.abort.signal);
       this.assertJob(job);
       if (reply.t !== "wait") {
         check(reply.t === (op === "push" ? "stored" : "chunk"));

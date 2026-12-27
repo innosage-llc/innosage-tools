@@ -1,4 +1,4 @@
-export function roomLease(expired: () => void): {
+export function roomLease(expired: () => void, options?: { watchOffline?: boolean }): {
   live: () => boolean; dispose: () => void; readonly until: number;
   bind: (end: unknown) => boolean; pong: () => void;
 };

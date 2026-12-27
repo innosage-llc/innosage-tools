@@ -1,7 +1,7 @@
-import { direct, guestName, packet, roomLease, validId, type Link } from "@/lib/sidesend-rtc.mjs";
+import { guestName, packet, roomLease, validId } from "@/lib/sidesend-rtc.mjs";
 import { LanForward } from "./guest-lan-forward";
 import type { GuestState } from "./guest-session";
-import { privateV4, readLanInvitation, type LanInvitation, type LanJoin, type LanLinkTransport } from "./guest-join-link";
+import { LanLinkRequestError, privateV4, readLanInvitation, type LanInvitation, type LanJoin, type LanLinkTransport } from "./guest-join-link";
 
 import { sideSendSite } from "@/lib/sidesend-sites.mjs";
 
@@ -32,7 +32,10 @@ const keyChanged = "本地房间与邀请不匹配，已停止（L2）。请确�
 const linkUnavailable = "未能联系邀请中的本地房间（L3）。请检查房主是否仍开房、是否在同一可信 Wi-Fi，以及本站的本地网络权限。没有改用云端。";
 const shortUnavailable = "无法加入短地址指定的房间。请确认房主已运行当前版本、双方在同一可信 Wi-Fi，或请房主给你发邀请链接。没有改用云端。";
 type Message = Record<string, unknown>;
-type PeerLink = { link: Link; key: string; waiting: boolean; caller: boolean };
+const route = "host-only-v2";
+const recoveryLimit = 12_000;
+const reconnectFailure = "未能恢复原本地房间（D2）。已停止未完成的文件，请确认房主仍在线，再重新加入。";
+const resumed = "已恢复原本地房间。中断的文件不会自动重发。";
 
 function check(condition: unknown): asserts condition {
   if (!condition) throw new Error("invalid-lan-session");
@@ -67,14 +70,20 @@ async function readJSON(path: "hello" | "session" | "forward", request: RequestI
     ...request, targetAddressSpace: "local", mode: "cors", cache: "no-store", credentials: "omit",
     redirect: "error", referrerPolicy: "no-referrer", signal,
   };
-  const response = await fetch(base + path, options);
-  check(response.ok && response.body && !response.redirected && response.url === base + path);
+  let response: Response;
+  try { response = await fetch(base + path, options); }
+  catch { throw new LanLinkRequestError("network"); }
+  check(response.body && !response.redirected && response.url === base + path);
+  if (!response.ok) throw new LanLinkRequestError("status", response.status);
   const reader = response.body.getReader();
   const content = new Uint8Array(max);
   let used = 0;
   try {
     for (;;) {
-      const { value, done } = await reader.read();
+      let part: ReadableStreamReadResult<Uint8Array>;
+      try { part = await reader.read(); }
+      catch { throw new LanLinkRequestError("network"); }
+      const { value, done } = part;
       if (done) break;
       check(used + value.length <= max);
       content.set(value, used);
@@ -91,8 +100,8 @@ async function readJSON(path: "hello" | "session" | "forward", request: RequestI
 class IncompatibleHost extends Error {}
 function helloValid(hello: Message) {
   const keys = Object.keys(hello).sort().join(",");
-  return hello.v === 1 && hello.admission === "auto" &&
-    (keys === "admission,key,v" || (keys === "admission,forward,key,v" && hello.forward === "lan-only-v1"));
+  return keys === "admission,forward,key,v" && hello.v === 1 &&
+    hello.admission === "auto" && hello.forward === route;
 }
 
 
@@ -103,7 +112,7 @@ export async function findLanHost(signal: AbortSignal, permission: PermissionSta
   // Start it from the click and retain both an upper bound and Cancel.
   const deadline = AbortSignal.timeout(waitingForPermission ? 45_000 : 12_000);
   try {
-    check(typeof RTCPeerConnection === "function" && crypto.subtle);
+    check(crypto.subtle);
     const hello = await readJSON("hello", { method: "GET" }, AbortSignal.any([signal, deadline]), 512);
     if (!helloValid(hello)) throw new IncompatibleHost();
     const raw = point(hello.key);
@@ -115,11 +124,11 @@ export async function findLanHost(signal: AbortSignal, permission: PermissionSta
       used = true;
       // This binds admission to the key from this click's discovery response.
       // It proves key consistency, not the identity of a device or person.
-      return connectLan(host, raw, publish, hello.forward === "lan-only-v1");
+      return connectLan(host, raw, publish, permission);
     };
   } catch (error) {
     if (error instanceof IncompatibleHost) {
-      throw new Error("本地房主版本不符（D1）。请关闭旧版房间，下载并打开当前测试页的房主脚本后重试。");
+      throw new Error("本地房主版本不符（D1）。请关闭旧版房间，下载此页的新版房主脚本后重试。");
     }
     // The permission may have changed while the browser was handling the fetch.
     const latestPermission = () => permission?.state;
@@ -146,7 +155,7 @@ export async function findLanHostFromLink(
   const guard = AbortSignal.any([signal, AbortSignal.timeout(timeout)]);
   let hello: Message;
   try {
-    check(sideSendSite(location.origin) && isSecureContext && typeof RTCPeerConnection === "function" && crypto.subtle);
+    check(sideSendSite(location.origin) && isSecureContext && crypto.subtle);
     hello = await link.request("hello", undefined, guard, 512);
   } catch {
     if (expiredInvite()) throw new LanInvitationError(invalidInvitation);
@@ -155,7 +164,8 @@ export async function findLanHostFromLink(
   }
   if (expiredInvite()) throw new LanInvitationError(invalidInvitation);
   if (guard.aborted) throw new LanInvitationError(unavailable);
-  if (!helloValid(hello) || (invite && hello.key !== invite.key)) throw new LanInvitationError(unverified);
+  if (invite && hello.key !== invite.key) throw new LanInvitationError(unverified);
+  if (!helloValid(hello)) throw new LanInvitationError("本地房主版本不符（D1）。请让房主下载并打开此页的新版脚本。");
   let raw: Uint8Array<ArrayBuffer>;
   let host: CryptoKey;
   try {
@@ -170,10 +180,29 @@ export async function findLanHostFromLink(
     if (used || signal.aborted) throw new LanInvitationError(unavailable);
     if (permissionState() === "denied") throw new LanInvitationError(deniedNetwork);
     used = true;
-    return connectLan(host, raw, publish, hello.forward === "lan-only-v1", {
+    return connectLan(host, raw, publish, permission, {
       request: link.request, close: link.close, ...(invite ? { token: invite.token, until: invite.until } : { locator: 1 }),
     });
   };
+}
+
+type RetryPoll = {
+  permitted: () => boolean;
+  start: (remaining: () => number) => void;
+};
+
+function remainingRecovery() {
+  const wall = Date.now(), mono = performance.now();
+  return () => Math.floor(Math.min(recoveryLimit - (Date.now() - wall), recoveryLimit - (performance.now() - mono)));
+}
+
+function pause(signal: AbortSignal, wait: number) {
+  return new Promise<void>((resolve, reject) => {
+    if (signal.aborted) return reject(signal.reason);
+    const timer = setTimeout(() => { signal.removeEventListener("abort", stop); resolve(); }, wait);
+    function stop() { clearTimeout(timer); signal.removeEventListener("abort", stop); reject(signal.reason); }
+    signal.addEventListener("abort", stop, { once: true });
+  });
 }
 
 async function encrypted(host: CryptoKey, hostRaw: Uint8Array, signal: AbortSignal, linkRequest?: LanLinkTransport) {
@@ -194,8 +223,10 @@ async function encrypted(host: CryptoKey, hostRaw: Uint8Array, signal: AbortSign
   let next = 0;
   let busy = false;
   let valid = true;
-  return async (message: Message, leaving = false) => {
+  return async (message: Message, options: { leaving?: boolean; retry?: RetryPoll; deadline?: () => number } = {}) => {
     check(!busy && valid && !signal.aborted && next <= 8191);
+    const { leaving, retry, deadline } = options;
+    check(!retry || (Object.keys(message).length === 1 && message.t === "poll" && !leaving));
     busy = true;
     const seq = next++;
     try {
@@ -203,19 +234,50 @@ async function encrypted(host: CryptoKey, hostRaw: Uint8Array, signal: AbortSign
       check(plaintext.length <= 8192);
       const nonce = iv(seq);
       const data = await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce }, req, plaintext);
+      // Encrypt this sequence exactly once. Recovery repeats this identical
+      // read-only poll envelope or stops; no nonce reuse with a new message.
       const body = JSON.stringify({ key, seq, data: encode(new Uint8Array(data)) });
-      const guard = AbortSignal.any([signal, AbortSignal.timeout(5000)]);
-      const reply = linkRequest
-        ? await linkRequest("session", body, guard, 12_000)
-        : await readJSON("session", {
-          method: "POST", headers: { "Content-Type": "application/json" }, body, keepalive: leaving,
-        }, guard, 12_000);
+      const freshDeadline = remainingRecovery();
+      const remaining = () => Math.min(freshDeadline(), deadline?.() ?? recoveryLimit);
+      const recoverable = (error: unknown) => error instanceof LanLinkRequestError && error.kind === "network" &&
+        !signal.aborted && retry?.permitted() && remaining() > 0;
+      const request = (millis: number) => {
+        check(millis >= 1 && !signal.aborted);
+        const guard = AbortSignal.any([signal, AbortSignal.timeout(millis)]);
+        return linkRequest
+          ? linkRequest("session", body, guard, 12_000)
+          : readJSON("session", {
+            method: "POST", headers: { "Content-Type": "application/json" }, body, keepalive: leaving,
+          }, guard, 12_000);
+      };
+      let reply;
+      try { reply = await request(Math.min(5000, deadline?.() ?? 5000)); }
+      catch (error) {
+        if (!retry || !recoverable(error)) throw error;
+        retry.start(remaining);
+        let last = error;
+        for (const retryDelay of [300, 850, 1_650, 2_700]) {
+          if (remaining() <= retryDelay || !retry.permitted()) break;
+          await pause(signal, retryDelay);
+          if (remaining() < 1 || !retry.permitted()) break;
+          try {
+            reply = await request(Math.min(2300, remaining()));
+            check(remaining() > 0);
+            break;
+          } catch (retryError) {
+            if (!recoverable(retryError)) throw retryError;
+            last = retryError;
+          }
+        }
+        if (!reply) throw last;
+      }
+      check(!signal.aborted && (!deadline || deadline() > 0));
       check(reply.seq === seq && Object.keys(reply).length === 2);
       const ciphertext = decode(reply.data, 8208);
       check(ciphertext.length > 16);
       const decoded = await crypto.subtle.decrypt({ name: "AES-GCM", iv: nonce }, res, ciphertext);
       const payload = packet(decoder.decode(decoded));
-      check(payload);
+      check(payload && !signal.aborted);
       return payload;
     } catch (error) {
       valid = false;
@@ -224,15 +286,14 @@ async function encrypted(host: CryptoKey, hostRaw: Uint8Array, signal: AbortSign
   };
 }
 
-function connectLan(host: CryptoKey, raw: Uint8Array, publish: (state: GuestState) => void, canForward: boolean, admission?: LinkAdmission): Session {
+function connectLan(host: CryptoKey, raw: Uint8Array, publish: (state: GuestState) => void, permission: PermissionStatus | null, admission?: LinkAdmission): Session {
   const stop = new AbortController();
-  const peers = new Map<string, PeerLink>();
-  const failedPairs = new Map<string, string>();
-  type Job = { message: Message; resolve?: (message: Message) => void; reject?: (reason: Error) => void };
+  type Job = { message: Message; resolve: (message: Message) => void; reject: (reason: Error) => void };
   const queue: Job[] = [];
-  const lease = roomLease(() => end(expired));
-  const room = "本地房间";
-  let state: GuestState = { phase: "pending", self: "", room, peers: [], notice: "" };
+  // Local HTTP, not the OS internet reachability hint, is authoritative about
+  // the LAN. The shared absolute and monotonic room cutoffs still apply.
+  const lease = roomLease(() => end(expired), { watchOffline: false });
+  let state: GuestState = { phase: "pending", self: "", room: "本地房间", peers: [], notice: "" };
   let self = "";
   let timer: ReturnType<typeof setTimeout> | undefined;
   let exchange: Awaited<ReturnType<typeof encrypted>> | undefined;
@@ -247,34 +308,58 @@ function connectLan(host: CryptoKey, raw: Uint8Array, publish: (state: GuestStat
   let busy = false;
   let ended = false;
   let leaving = false;
+  let recoveryRemaining: (() => number) | undefined;
   const update = (change: Partial<GuestState>) => publish(state = { ...state, ...change });
 
+  function announceNetworkChange() { schedule(0); }
+  window.addEventListener("online", announceNetworkChange, { signal: stop.signal });
+  window.addEventListener("offline", announceNetworkChange, { signal: stop.signal });
+  permission?.addEventListener("change", () => {
+    if (permission.state === "denied") end(deniedNetwork);
+  }, { signal: stop.signal });
+
+  const forwardingLive = () => !ended && !recoveryRemaining && state.phase === "joined" && lease.live();
   const command = (message: Message) => new Promise<Message>((resolve, reject) => {
-    if (ended || !lease.live() || queue.length >= 16) return reject(new Error(protocolError));
+    if (!forwardingLive() || queue.length >= 16) return reject(new Error(protocolError));
     queue.push({ message, resolve, reject });
     schedule(0);
   });
 
-  const forward = canForward ? new LanForward(
+  const forward = new LanForward(
     command,
-    (payload, signal) => {
+    async (payload, signal) => {
       const guard = AbortSignal.any([signal, stop.signal, AbortSignal.timeout(5500)]);
       const body = JSON.stringify(payload);
-      check(lease.live() && body.length <= 140_000);
-      return linkRequest
-        ? linkRequest("forward", body, guard, 140_000)
-        : readJSON("forward", { method: "POST", headers: { "Content-Type": "application/json" }, body }, guard, 140_000);
+      check(forwardingLive() && body.length <= 140_000);
+      try {
+        return linkRequest
+          ? await linkRequest("forward", body, guard, 140_000)
+          : await readJSON("forward", { method: "POST", headers: { "Content-Type": "application/json" }, body }, guard, 140_000);
+      } catch (error) {
+        if (!signal.aborted && !recoveryRemaining && allowedRecovery() &&
+          error instanceof LanLinkRequestError && error.kind === "network") {
+          // We can't know if the peer consumed the frame. Never repeat it.
+          beginRecovery(remainingRecovery());
+          schedule(0);
+        }
+        throw error;
+      }
     },
-    lease.live,
-    () => { if (!ended) update({}); },
-  ) : undefined;
+    forwardingLive,
+    () => {
+      if (!ended) update({});
+      else if (state.phase === "closed" && state.forward === forward) {
+        update({ forward: forward.view.transfers.length ? forward : undefined });
+      }
+    },
+  );
   state.forward = forward;
 
-  function finishTransport() { stop.abort(); closeLink?.(); }
+  function finishTransport() { stop.abort(); closeLink?.(); exchange = undefined; }
   function finishLeave() {
     if (!leaving) return;
     leaving = false;
-    if (exchange && self) void exchange({ t: "leave" }, true).catch(() => {}).finally(finishTransport);
+    if (exchange && self) void exchange({ t: "leave" }, { leaving: true }).catch(() => {}).finally(finishTransport);
     else finishTransport();
   }
 
@@ -285,36 +370,14 @@ function connectLan(host: CryptoKey, raw: Uint8Array, publish: (state: GuestStat
     clearTimeout(inviteTimer);
     lease.dispose();
     inviteToken = undefined;
-    forward?.dispose();
-    for (const { link } of peers.values()) link.close();
-    peers.clear();
-    failedPairs.clear();
-    for (const job of queue.splice(0)) job.reject?.(new Error(protocolError));
-    if (leave && exchange && self) {
+    forward.dispose(!leave);
+    for (const job of queue.splice(0)) job.reject(new Error(protocolError));
+    if (leave && !recoveryRemaining && exchange && self) {
       leaving = true;
       if (!busy) finishLeave();
     } else finishTransport();
-    update({ phase: "closed", peers: [], self: "", room: "", notice, forward: undefined, hostShare: undefined });
-  }
-
-  function remove(id: string, failed = false) {
-    if (ended) return;
-    const peer = peers.get(id);
-    if (!failed) {
-      failedPairs.delete(id);
-      forward?.drop(id);
-    }
-    if (!peer) return;
-    peers.delete(id);
-    peer.link.close();
-    update({ peers: state.peers.filter(p => p.id !== id), notice: failed
-      ? guestName(id) + (forward
-        ? " 未能建立或保持局域网直连（D4）。双方均无法直连时，可选择局域网房主中转。"
-        : " 未能保持局域网直连（D4）。请让对方检查网络权限后重试。") : "" });
-    if (failed && forward && failedPairs.size < 7) {
-      failedPairs.set(id, peer.key);
-      signal({ t: "fwd-enable", id, key: peer.key });
-    }
+    update({ phase: "closed", peers: [], self: "", room: "", notice,
+      forward: forward.view.transfers.length ? forward : undefined, hostShare: undefined });
   }
 
   function schedule(delay = 800) {
@@ -322,56 +385,45 @@ function connectLan(host: CryptoKey, raw: Uint8Array, publish: (state: GuestStat
     if (!ended && !busy) timer = setTimeout(() => void pump(), delay);
   }
 
-  function signal(message: Message) {
-    if (ended || !lease.live()) return;
-    if (queue.length >= 16) return end(protocolError);
-    queue.push({ message });
-    schedule(0);
-  }
-
   function dispatch(payload: Message) {
-    const { t, id, caller, key, sdp } = payload;
+    const { t, id, key } = payload;
     if (t === "end") return end(endNotice);
     if (t === "wait" || t === "pong") return;
     if (t === "approved") {
       check(state.phase === "pending");
       return update({ phase: "joined" });
     }
-    if (forward && t === "fwd-ready") {
-      check(state.phase === "joined" && validId(id) && id !== self && validId(key) && failedPairs.get(id) === key);
+    check(state.phase === "joined");
+    if (t === "fwd-ready") {
+      check(Object.keys(payload).length === 3 && validId(id) && id !== self && validId(key));
       return forward.ready(id, key);
     }
-    if (forward && (t === "fwd-offer" || t === "fwd-send" || t === "fwd-result")) {
-      check(state.phase === "joined");
-      return forward.event(payload);
+    if (t === "left") {
+      check(Object.keys(payload).length === 2 && validId(id) && id !== self);
+      return forward.drop(id);
     }
-    check(state.phase === "joined" && validId(id) && id !== self);
-    if (t === "left") return remove(id);
-    check(validId(key));
-    if (t === "pair") {
-      check(typeof caller === "boolean" && !peers.has(id) && peers.size < 7);
-      try {
-        const link = direct(key, caller, channel => {
-          if (ended || !lease.live() || peers.get(id)?.key !== key) return channel.close();
-          update({ peers: [...state.peers, { id, name: guestName(id), channel, live: lease.live }], notice: "" });
-        }, () => remove(id, true));
-        peers.set(id, { link, key, waiting: true, caller });
-        if (caller) void link.signal().then(offer => {
-          if (peers.get(id)?.key === key) signal({ t: "offer", id, key, sdp: offer });
-        }).catch(() => remove(id, true));
-      } catch {
-        update({ notice: guestName(id) + " 未提供有效的本地连接（D3）。" });
-      }
-      return;
-    }
-    check((t === "offer" || t === "answer") && typeof sdp === "string");
-    const peer = peers.get(id);
-    if (!peer) return; // A timed-out peer may already be gone.
-    check(peer.key === key && peer.waiting && (t === "answer") === peer.caller);
-    peer.waiting = false;
-    void peer.link.signal(sdp).then(answer => {
-      if (answer && peers.get(id) === peer) signal({ t: "answer", id, key, sdp: answer });
-    }).catch(() => remove(id, true));
+    check(t === "fwd-offer" || t === "fwd-send" || t === "fwd-result");
+    return forward.event(payload);
+  }
+
+  function allowedRecovery() {
+    return !ended && !!self && lease.live() && permission?.state !== "denied" &&
+      (state.phase === "joined" || state.phase === "reconnecting");
+  }
+
+  function beginRecovery(remaining: () => number) {
+    if (recoveryRemaining) return;
+    check(allowedRecovery() && remaining() > 0);
+    recoveryRemaining = remaining; // Block all queued commands, data and UI now.
+    for (const job of queue.splice(0)) job.reject(new Error(protocolError));
+    forward.interrupt();
+    update({ phase: "reconnecting", notice: "" });
+  }
+
+  function failure(error: unknown) {
+    if (permission?.state === "denied") return deniedNetwork;
+    if (error instanceof LanLinkRequestError && error.kind === "status" && error.status === 410) return endNotice;
+    return recoveryRemaining ? reconnectFailure : protocolError;
   }
 
   async function pump() {
@@ -379,17 +431,40 @@ function connectLan(host: CryptoKey, raw: Uint8Array, publish: (state: GuestStat
     busy = true;
     const job = queue.shift();
     try {
-      const reply = await exchange(job?.message ?? { t: "poll" });
-      if (ended || !lease.live()) { job?.reject?.(new Error(protocolError)); return; }
-      lease.pong();
+      const recovering = !job && allowedRecovery() ? { permitted: allowedRecovery, start: beginRecovery } : undefined;
+      const reply = await exchange(job?.message ?? { t: "poll" }, { retry: recovering, deadline: recoveryRemaining });
+      if (ended || !lease.live()) { job?.reject(new Error(protocolError)); return; }
       if (reply.t === "end") {
-        job?.reject?.(new Error(endNotice));
+        job?.reject(new Error(endNotice));
         end(endNotice);
-      } else if (job?.resolve) job.resolve(reply);
-      else dispatch(reply);
+      } else if (recoveryRemaining) {
+        // Only original room/key/sequence passed. Clear server-side partial
+        // transfers before reopening file controls; never retry this mutation.
+        check(recoveryRemaining() > 0 && allowedRecovery());
+        job?.reject(new Error(protocolError));
+        if (!job) {
+          check(["wait", "pong", "fwd-ready", "left", "fwd-offer", "fwd-send", "fwd-result"].includes(String(reply.t)));
+          if (reply.t === "fwd-ready") check(validId(reply.id) && validId(reply.key) && reply.id !== self &&
+            Object.keys(reply).length === 3);
+          if (reply.t === "left") check(validId(reply.id) && reply.id !== self && Object.keys(reply).length === 2);
+        }
+        const result = await exchange({ t: "fwd-reset" }, { deadline: recoveryRemaining });
+        if (ended || !lease.live()) return;
+        if (result.t === "end") return end(endNotice);
+        check(result.t === "fwd-reset-done" && Object.keys(result).length === 1 &&
+          recoveryRemaining() > 0 && allowedRecovery());
+        recoveryRemaining = undefined;
+        lease.pong(); // An actual new authenticated command, not a cached poll.
+        update({ phase: "joined", notice: resumed });
+        if (!job && (reply.t === "fwd-ready" || reply.t === "left")) dispatch(reply);
+      } else {
+        lease.pong();
+        if (job) job.resolve(reply);
+        else dispatch(reply);
+      }
     } catch (error) {
-      job?.reject?.(error instanceof Error ? error : new Error(protocolError));
-      end(protocolError);
+      job?.reject(error instanceof Error ? error : new Error(protocolError));
+      end(failure(error));
     } finally {
       busy = false;
       if (leaving) finishLeave();
@@ -408,7 +483,7 @@ function connectLan(host: CryptoKey, raw: Uint8Array, publish: (state: GuestStat
       if (ended) return;
       if (inviteUntil !== undefined && Date.now() >= inviteUntil) return end(invalidInvitation);
       if (reply.t === "end") return end(endNotice);
-      check(reply.t === "ready" && validId(reply.id) && Number.isSafeInteger(reply.until));
+      check(reply.t === "ready" && reply.route === route && validId(reply.id) && Number.isSafeInteger(reply.until));
       if (!lease.bind(reply.until)) return;
       clearTimeout(inviteTimer);
       lease.pong();
@@ -416,9 +491,9 @@ function connectLan(host: CryptoKey, raw: Uint8Array, publish: (state: GuestStat
       const address = reply.shortAddress;
       if (address !== undefined) check(typeof address === "string" && privateV4(address));
       const requestInvite = async (): Promise<LanInvitation> => {
-        check(typeof address === "string" && state.phase === "joined" && !ended && lease.live());
+        check(typeof address === "string" && forwardingLive());
         const shared = await command({ t: "host-share" });
-        check(!ended && lease.live() && shared.t === "host-share" && shared.ip === address &&
+        check(forwardingLive() && shared.t === "host-share" && shared.ip === address &&
           Object.keys(shared).length === 5 && typeof shared.key === "string" && shared.key.length === 87 &&
           typeof shared.token === "string" && shared.token.length === 32 && Number.isSafeInteger(shared.until));
         const invite = readLanInvitation("#sidesend=1." + [address, shared.key, shared.token, shared.until].join("~"));
