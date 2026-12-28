@@ -12,8 +12,28 @@ test('qualification is reversible, exact target boundaries and safety limits are
   assert.deepEqual(outputDimensions({width:1080,height:1620},'4k'),{width:2560,height:3840});
   assert.deepEqual(outputDimensions({width:640,height:960},'2k'),{width:1365,height:2048});
   assert.deepEqual(outputDimensions({width:96,height:64},'2x'),{width:192,height:128});
-  assert.equal(qualify({width:640,height:640},'4k').kind,'range');
-  assert.equal(qualify({width:1500,height:1600},'2k').kind,'range');
+  for (const [width,height,expected] of [
+    [1920,1440,{width:3840,height:2880}],
+    [1440,1920,{width:2880,height:3840}],
+    [1920,1920,{width:3840,height:3840}],
+    [640,640,{width:3840,height:3840}],
+  ] as const) {
+    assert.equal(qualify({width,height},'4k').kind,'eligible');
+    assert.deepEqual(outputDimensions({width,height},'4k'),expected);
+  }
+  assert.equal(qualify({width:1500,height:1600},'2k').kind,'eligible');
+  assert.equal(qualify({width:3000,height:3000},'2x').kind,'eligible');
+  assert.deepEqual(outputDimensions({width:3000,height:3000},'2x'),{width:6000,height:6000});
+  assert.equal(qualify({width:3000,height:3001},'2x').kind,'range');
+  assert.match(qualify({width:3000,height:3001},'2x').reason??'',/36 MP/);
+  assert.match(qualify({width:3000,height:3001},'2x').reasonZh??'',/36 百万像素/);
+  assert.equal(qualify({width:4096,height:2000},'2x').kind,'eligible');
+  assert.equal(qualify({width:4097,height:2000},'2x').kind,'range');
+  assert.equal(qualify({width:4097,height:2000},'4k').kind,'qualified');
+  assert.equal(qualify({width:3001,height:3000},'4k').kind,'eligible');
+  assert.equal(qualify({width:3839,height:3839},'4k').kind,'eligible');
+  assert.equal(qualify({width:3840,height:3840},'4k').kind,'qualified');
+  assert.equal(qualify({width:0,height:100},'4k').kind,'range');
   assert.equal(qualify({width:31,height:100},'2x').kind,'range');
 });
 function fakeJpeg(w:number,h:number,ori=1){

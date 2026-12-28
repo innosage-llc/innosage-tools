@@ -5,8 +5,8 @@ export type Mode = 'natural'|'plus';
 export type Format = 'jpg'|'png';
 export type Dimensions = {width:number;height:number};
 export type CatalogEntry = Dimensions & { id:string; name:string; file:File };
-export const SOURCE_PIXELS = 1_800_000;
-export const OUTPUT_PIXELS = 10_000_000;
+export const SOURCE_PIXELS = 14_745_600;
+export const OUTPUT_PIXELS = 36_000_000;
 export const MAX_FILE_BYTES = 128*1024*1024;
 export const MAX_HEADER_BYTES = 2*1024*1024;
 export const target = (size:Size):0|2048|3840 => size==='2k'?2048:size==='4k'?3840:0;
@@ -67,15 +67,17 @@ export function outputDimensions({width,height}:Dimensions,size:Size):Dimensions
   const scale=edge?edge/Math.max(width,height):2;
   return {width:Math.round(width*scale),height:Math.round(height*scale)};
 }
-export type Qualification = {kind:'eligible'|'qualified'|'range';reason?:string};
+export type Qualification = {kind:'eligible'|'qualified'|'range';reason?:string;reasonZh?:string};
 export function qualify(d:Dimensions,size:Size):Qualification {
   const edge=target(size);
+  if(!Number.isSafeInteger(d.width)||!Number.isSafeInteger(d.height)||d.width<1||d.height<1)
+    return {kind:'range',reason:'Invalid image dimensions. Import a valid JPEG or opaque PNG.',reasonZh:'图片尺寸无效。请导入有效的 JPEG 或不透明 PNG。'};
   if(edge&&Math.max(d.width,d.height)>=edge)return {kind:'qualified'};
-  if(Math.min(d.width,d.height)<32)return {kind:'range',reason:'Minimum source edge 32 px'};
+  if(Math.min(d.width,d.height)<32)return {kind:'range',reason:'Source short edge must be at least 32 px.',reasonZh:'原图短边至少需要 32 像素。'};
   const out=outputDimensions(d,size);
-  if(d.width*d.height>SOURCE_PIXELS)return {kind:'range',reason:'Source exceeds verified 1.8 MP limit'};
-  if(out.width*out.height>OUTPUT_PIXELS)return {kind:'range',reason:'Output exceeds verified 10 MP limit'};
-  if(!edge&&Math.max(d.width,d.height)>4096)return {kind:'range',reason:'2× source edge exceeds 4096 px'};
+  if(!edge&&Math.max(d.width,d.height)>4096)return {kind:'range',reason:'2× requires source long edge ≤4096 px. Choose 2K/4K to check if restoration is needed.',reasonZh:'2× 要求原图长边不超过 4096 像素。可切换 2K/4K 检查是否还需增强。'};
+  if(out.width*out.height>OUTPUT_PIXELS)return {kind:'range',reason:`Requested output exceeds ${OUTPUT_PIXELS/1e6} MP. Try a smaller output size or the desktop app.`,reasonZh:`所选输出尺寸超过 ${OUTPUT_PIXELS/1e6} 百万像素。请选择较小的输出尺寸，或使用桌面版。`};
+  if(d.width*d.height>SOURCE_PIXELS)return {kind:'range',reason:`Source exceeds ${SOURCE_PIXELS/1e6} MP browser limit. Use the desktop app for this image.`,reasonZh:`原图超过浏览器 ${SOURCE_PIXELS/1e6} 百万像素限制。请使用桌面版处理这张照片。`};
   return {kind:'eligible'};
 }
 export async function blobDigest(file:Blob){

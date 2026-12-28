@@ -13,7 +13,7 @@ InnoSage DevTools is a free, open-source collection of browser utilities for QR 
 | URL to QR Code | Turns a link into a phone-ready QR code in the browser. |
 | Markdown to PDF | Converts Markdown into a clean, print-ready PDF. |
 | Audio Splitter | Splits large audio files into smaller chunks by target size. |
-| Photo Restore (review) | Restores opaque JPEG/PNG locally in supported desktop WebGPU browsers; requires a user-chosen, verified local model. |
+| Photo Restore (review) | Restores opaque JPEG/PNG locally in supported desktop WebGPU browsers; requires a user-chosen, verified local model. Native 2K/4K long-edge presets preserve aspect ratio; 2× is bounded by a 4096-pixel source long edge and 36 MP output. |
 | Image Joiner | Crops and joins two images into one downloadable image. |
 | SVG to Image | Converts SVG files into high-resolution PNG or JPEG images. |
 | A/V Recorder | Records audio and video directly to local disk. |

@@ -283,7 +283,7 @@ export function PhotoRestoreWorkspace(props: WorkspaceProps) {
       <aside className={styles.queue} aria-label={t('处理队列','Processing queue')}>
         <div className={styles.panelTitle}><h2>{t('处理队列','Processing queue')}</h2><span>{props.items.length}</span></div>
         <div className={styles.queueSummary}>{t('已达标', 'Already qualified')} <b>{props.qualifiedCount}</b><br/>{t('超出范围或不支持','Out of range or unsupported')} <b>{props.outOfRangeCount}</b></div>
-        {props.skippedReasons && props.skippedReasons.length > 0 && <details className={styles.skipped}><summary>{t('查看跳过原因','See skipped reasons')}</summary><ul>{props.skippedReasons.map((reason,index) => <li key={index}>{reason}</li>)}</ul></details>}
+        {props.skippedReasons && props.skippedReasons.length > 0 && <details className={styles.skipped} open={!props.items.length||undefined}><summary>{t('查看跳过原因','See skipped reasons')}</summary><ul>{props.skippedReasons.map((reason,index) => <li key={index}>{reason}</li>)}</ul></details>}
         <div className={styles.list} ref={list}>
           {props.items.map(item => <button key={item.id} data-item-id={item.id} type="button" aria-pressed={item.id === props.selectedId} onClick={() => props.onSelect(item.id)} className={styles.row} title={item.name}>
             <div className={styles.thumbnail}>{item.thumbnailUrl ? (
@@ -292,7 +292,7 @@ export function PhotoRestoreWorkspace(props: WorkspaceProps) {
             ) : <ImageIcon size={19}/>}</div>
             <div className={styles.rowText}><b>{item.name}</b><small>{item.width} × {item.height}</small><span className={item.status === 'error' ? styles.error : undefined}>{stateLabel(item.status)}{item.progress != null && item.status === 'processing' ? ` · ${Math.round(item.progress)}%` : ''}</span>{item.message && <small className={styles.rowMessage}>{item.message}</small>}</div>
           </button>)}
-          {!props.items.length && <p className={styles.emptyQueue}>{importing ? t('正在读取照片…', 'Reading photos…') : props.qualifiedCount || props.outOfRangeCount ? t('没有需要处理的照片。调整尺寸可重新筛选。', 'No eligible photos. Change output size to filter again.') : t('暂无照片', 'No photos yet')}</p>}
+          {!props.items.length && <p className={styles.emptyQueue}>{importing ? t('正在读取照片…', 'Reading photos…') : props.outOfRangeCount ? t('没有可处理的照片。请查看跳过原因，或调整输出尺寸。', 'No eligible photos. See skipped reasons or change the output size.') : props.qualifiedCount ? t('所有照片均已达到所选分辨率，无需增强。', 'All photos already meet the selected resolution. No restoration needed.') : t('暂无照片', 'No photos yet')}</p>}
         </div>
         <div className={styles.queueActions}><button type="button" disabled={!selected || disabled} onClick={props.onRemove}><Trash2 size={14}/>{t('移除','Remove')}</button><button type="button" disabled={disabled || !(props.items.length + props.qualifiedCount + props.outOfRangeCount)} onClick={props.onClear}>{t('清空','Clear')}</button></div>
       </aside>

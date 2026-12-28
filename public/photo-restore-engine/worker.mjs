@@ -8,7 +8,7 @@ const progress=(phase,fraction)=>postMessage({progress:{phase,fraction}});
 function now(){return performance.now()}
 function rgb(data){const out=new Uint8Array(data.length/4*3);for(let i=0,j=0;i<data.length;i+=4,j+=3){if(data[i+3]!==255)throw Error('Transparent image unsupported');out[j]=data[i];out[j+1]=data[i+1];out[j+2]=data[i+2]}return out}
 function canvasFor(data,w,h){const c=new OffscreenCanvas(w,h),ctx=c.getContext('2d'); const a=new Uint8ClampedArray(w*h*4);for(let i=0,j=0;i<data.length;i+=3,j+=4){a[j]=data[i];a[j+1]=data[i+1];a[j+2]=data[i+2];a[j+3]=255;}ctx.putImageData(new ImageData(a,w,h),0,0);return c;}
-function resize(img,w,h){const c=new OffscreenCanvas(w,h);const ctx=c.getContext('2d');ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';ctx.drawImage(img,0,0,w,h);return rgb(ctx.getImageData(0,0,w,h).data);}
+function resize(img,w,h){const c=new OffscreenCanvas(w,h);try{const ctx=c.getContext('2d');ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';ctx.drawImage(img,0,0,w,h);return rgb(ctx.getImageData(0,0,w,h).data);}finally{c.width=1;c.height=1;}}
 function reflect(i,n){while(i<0||i>=n)i=i<0?-i:2*(n-1)-i;return i;}
 async function init(model){
  if(!navigator.gpu || typeof OffscreenCanvas !== 'function')throw Error('WebGPU unavailable. Use compatible desktop Chromium; no CPU or server fallback.');
@@ -43,12 +43,22 @@ async function restore(file,{target=0,plus=true,format='jpg'}={}){
  const start=now(),p=10;const img=await createImageBitmap(file,{imageOrientation:'from-image'});
  try{const w=img.width,h=img.height;
  if(Math.min(w,h)<32)throw Error('Minimum edge 32 px');
- if(w*h>1800000)throw Error('Safety limit: 1.8 million source pixels');
+ if(w*h>14745600)throw Error('Safety limit: 14.75 million source pixels');
+ if(!target&&Math.max(w,h)>4096)throw Error('2× source edge exceeds 4096 px');
  if(target && Math.max(w,h)>=target)throw Error('Photo already meets requested resolution');
  const scale=target===0?2:target/Math.max(w,h);
  const ow=Math.round(w*scale),oh=Math.round(h*scale);
- if(ow*oh>10000000)throw Error('Safety limit: 10 million output pixels');
- const r=resize(img,w,h),raw=new Uint8Array(w*h*16*3),rw=w*4;
+ if(ow*oh>36000000)throw Error('Safety limit: 36 million output pixels');
+ const bounded=w*h>1800000||ow*oh>10000000;
+ let r=resize(img,w,h);const rw=w*4;
+ // Preserve the verified compact-image path. Large images never allocate
+ // the full x4 mosaic: each padded tile is sampled onto the final grid.
+ const raw=bounded?null:new Uint8Array(w*h*16*3);
+ const highTarget=bounded?new OffscreenCanvas(ow,oh):null;
+ const highCtx=highTarget?.getContext('2d');
+ if(highCtx){highCtx.imageSmoothingEnabled=true;highCtx.imageSmoothingQuality='high';}
+ const sx=ow/w,sy=oh/h;
+
  let tiles=0;
  const count=Math.ceil(w/tile)*Math.ceil(h/tile);progress('inference',0);
  for(let y=0;y<h;y+=tile)for(let x=0;x<w;x+=tile){
@@ -60,16 +70,49 @@ async function restore(file,{target=0,plus=true,format='jpg'}={}){
    if(out.location!=='gpu-buffer')throw Error('Output not GPU-backed; no implicit CPU fallback.');
    const data=await out.getData(true);
    const ow=iw*4,oh=ih*4,plane=ow*oh;
-   for(let i=0;i<th*4;i++)for(let j=0;j<tw*4;j++){
-      const k=(i+p*4)*ow+j+p*4,pos=((y*4+i)*rw+x*4+j)*3;
-      for(let c=0;c<3;c++)raw[pos+c]=Math.round(Math.max(0,Math.min(255,data[c*plane+k]*255)));
+   if(raw){
+    for(let i=0;i<th*4;i++)for(let j=0;j<tw*4;j++){
+       const k=(i+p*4)*ow+j+p*4,pos=((y*4+i)*rw+x*4+j)*3;
+       for(let c=0;c<3;c++)raw[pos+c]=Math.round(Math.max(0,Math.min(255,data[c*plane+k]*255)));
+    }
+   }else{
+    const chunk=new Uint8Array(plane*3);
+    for(let i=0;i<plane;i++)for(let c=0;c<3;c++)chunk[i*3+c]=Math.round(Math.max(0,Math.min(255,data[c*plane+i]*255)));
+    const patch=canvasFor(chunk,ow,oh);
+    // Each integer destination pixel belongs to one tile; the padded source
+    // supplies interpolation taps across its edges. No fractional clip gaps.
+    const left=Math.round(x*sx),top=Math.round(y*sy),right=Math.round((x+tw)*sx),bottom=Math.round((y+th)*sy);
+    highCtx.save();highCtx.beginPath();highCtx.rect(left,top,right-left,bottom-top);highCtx.clip();
+    highCtx.drawImage(patch,(x-p)*sx,(y-p)*sy,iw*sx,ih*sy);
+    highCtx.restore();patch.width=1;patch.height=1;
    }
    }finally{out?.dispose();input.dispose();}tiles++;progress('inference',tiles/count);
  }
+ r=null;
  progress('finish',0);
- const high=canvasFor(raw,w*4,h*4),original=resize(img,ow,oh),up=resize(high,ow,oh);high.width=1;high.height=1;
- const finished=runFinish(original,up,ow,oh,plus);progress('finish',1);progress('export',0);
- const final=canvasFor(finished,ow,oh);
+ let final;
+ if(raw){
+   const high=canvasFor(raw,w*4,h*4),original=resize(img,ow,oh),up=resize(high,ow,oh);high.width=1;high.height=1;
+   final=canvasFor(runFinish(original,up,ow,oh,plus),ow,oh);
+ }else{
+   final=new OffscreenCanvas(ow,oh);
+   const dst=final.getContext('2d');
+   const original=new OffscreenCanvas(ow,oh),oc=original.getContext('2d');
+   oc.imageSmoothingEnabled=true;oc.imageSmoothingQuality='high';oc.drawImage(img,0,0,ow,oh);
+   // The 3 passes of radius 5 require 15 rows of halo. The native
+   // finishing coefficients and arithmetic stay unchanged.
+   const strip=128,halo=15;
+   for(let y=0;y<oh;y+=strip){
+     const count=Math.min(strip,oh-y),start=Math.max(0,y-halo),end=Math.min(oh,y+count+halo);
+     const a=rgb(oc.getImageData(0,start,ow,end-start).data),b=rgb(highCtx.getImageData(0,start,ow,end-start).data);
+     const f=runFinish(a,b,ow,end-start,plus);
+     const core=f.subarray((y-start)*ow*3,(y-start+count)*ow*3);
+     const patch=canvasFor(core,ow,count);dst.drawImage(patch,0,y);patch.width=1;patch.height=1;
+     progress('finish',(y+count)/oh);
+   }
+   original.width=1;original.height=1;highTarget.width=1;highTarget.height=1;
+ }
+ progress('finish',1);progress('export',0);
  try{
   const type=format==='jpg'?'image/jpeg':'image/png';
   const blob=await final.convertToBlob({type,quality:.97});

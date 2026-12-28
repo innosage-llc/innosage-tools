@@ -42,6 +42,10 @@ export default function PhotoRestore(){
   const eng=()=>engineRef.current??(engineRef.current=new PhotoRestoreEngine());
   const storage=()=>storeRef.current??(storeRef.current=new LocalResults());
   const tr=(zh:string,en:string)=>language==='zh'?zh:en;
+  const emptyStatus=(entries:CatalogEntry[],value:Size,invalidCount:number)=>invalidCount||entries.some(i=>qualify(i,value).kind==='range')
+    ?tr('没有可处理的照片。请查看跳过原因。','No eligible photos. See skipped reasons.')
+    :entries.length?tr('所有照片均已达到所选分辨率。','All photos already meet the selected resolution.')
+    :tr('暂无照片','No photos yet');
   const visible=useMemo(()=>eligibleEntries(catalog,size),[catalog,size]);
   const effectiveSelected=visible.some(i=>i.id===selectedId)?selectedId:visible[0]?.id??null;
   const selected=useMemo(()=>visible.find(i=>i.id===effectiveSelected),[visible,effectiveSelected]);
@@ -51,7 +55,18 @@ export default function PhotoRestore(){
   const batchOutputs=batch.map(key=>results[key]).filter(Boolean);
   const range=catalog.filter(i=>qualify(i,size).kind==='range');
   const qualifiedCount=catalog.filter(i=>qualify(i,size).kind==='qualified').length;
-  const reasons=[...new Set(range.map(i=>qualify(i,size).reason??'Unsupported photo')),...invalid];
+  const invalidZh:Record<string,string>={
+    'Invalid PNG dimensions':'PNG 尺寸无效，请导入有效图片。',
+    'Only JPEG and PNG are supported':'仅支持 JPEG 和不透明 PNG。请转换格式后重新导入。',
+    'PNG EXIF orientation is not supported':'暂不支持带 EXIF 方向信息的 PNG。请先旋转至正确方向并另存为 JPEG 或 PNG。',
+    'Invalid JPEG header':'JPEG 图片无效，请导入有效图片。',
+    'Invalid JPEG or header exceeds 2 MiB':'JPEG 图片无效或元数据超过 2 MiB。请另存后重新导入。',
+    'File exceeds 128 MiB safety limit':'文件超过 128 MiB 限制。请使用桌面版处理。'
+  };
+  const reasons=[...new Set(range.map(i=>{
+    const q=qualify(i,size);
+    return (language==='zh'?q.reasonZh:q.reason)??tr('不支持的照片','Unsupported photo');
+  })),...invalid.map(reason=>language==='zh'?(invalidZh[reason]??tr('读取失败：','')+reason):reason)];
   const items:WorkspaceItem[]=visible.map(i=>({id:i.id,name:i.name,width:i.width,height:i.height,thumbnailUrl:thumbs[i.id],...(states[resultKey(i.id,size,mode,format)]?.status==='error'?states[resultKey(i.id,size,mode,format)]:results[resultKey(i.id,size,mode,format)]?{status:'done' as const,progress:100}:states[resultKey(i.id,size,mode,format)]??{status:'ready' as const})}));
   useEffect(()=>{
     mounted.current=true;
@@ -99,7 +114,7 @@ export default function PhotoRestore(){
       const merged=mergeEntries(catalog,incoming);setCatalog(merged);setInvalid(old=>[...old,...errors]);
       const eligible=eligibleEntries(merged,size);
       setSelectedId(eligible.some(i=>i.id===selectedId)?selectedId:eligible[0]?.id??null);
-      setStatus(eligible.length?tr(`导入完成 · ${eligible.length} 张待增强`,`Import complete · ${eligible.length} eligible photos`):tr('没有符合当前尺寸设置的待增强照片','No photos eligible for the selected output size'));
+      setStatus(eligible.length?tr(`导入完成 · ${eligible.length} 张待增强`,`Import complete · ${eligible.length} eligible photos`):emptyStatus(merged,size,invalid.length+errors.length));
     }finally{locked.current=false;setImporting(false);setProgress(0);}
   }
   async function loadSample(){
@@ -113,7 +128,7 @@ export default function PhotoRestore(){
   function changeSize(value:Size){
     if(locked.current)return;
     setSize(value);const next=eligibleEntries(catalog,value);setSelectedId(next.some(i=>i.id===selectedId)?selectedId:next[0]?.id??null);
-    setProgress(0);setStatus(next.length?tr('输出尺寸已更新','Output size updated'):tr('全部已达标或超出当前安全范围','All photos meet the resolution or exceed the safety limit'));
+    setProgress(0);setStatus(next.length?tr('输出尺寸已更新','Output size updated'):emptyStatus(catalog,value,invalid.length));
   }
   function removeSelected(){
     if(locked.current||!effectiveSelected)return;
