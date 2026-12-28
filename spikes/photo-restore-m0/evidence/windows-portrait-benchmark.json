@@ -1,0 +1,227 @@
+{
+  "browser": "159.0.4402.78",
+  "platform": "win32",
+  "renderer": "ANGLE (NVIDIA, NVIDIA GeForce GTX 1080 (0x00001B80) Direct3D11 vs_5_0 ps_5_0, D3D11-32.0.15.6094)",
+  "requests": [
+    {
+      "phase": "page startup",
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/",
+      "allowed": true
+    },
+    {
+      "phase": "page startup",
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/main.mjs",
+      "allowed": true
+    },
+    {
+      "phase": "page startup",
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/worker.mjs",
+      "allowed": true
+    },
+    {
+      "phase": "page startup",
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/node_modules/onnxruntime-web/dist/ort.webgpu.min.mjs",
+      "allowed": true
+    },
+    {
+      "phase": "page startup",
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/finish.mjs",
+      "allowed": true
+    },
+    {
+      "phase": "cold",
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/x4plus.onnx",
+      "allowed": true
+    },
+    {
+      "phase": "cold",
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.asyncify.mjs",
+      "allowed": true
+    },
+    {
+      "phase": "cold",
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.asyncify.wasm",
+      "allowed": true
+    },
+    {
+      "phase": "unavailable-model",
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/",
+      "allowed": true
+    },
+    {
+      "phase": "unavailable-model",
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/main.mjs",
+      "allowed": true
+    },
+    {
+      "phase": "unavailable-model",
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/worker.mjs",
+      "allowed": true
+    },
+    {
+      "phase": "unavailable-model",
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/node_modules/onnxruntime-web/dist/ort.webgpu.min.mjs",
+      "allowed": true
+    },
+    {
+      "phase": "unavailable-model",
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/finish.mjs",
+      "allowed": true
+    },
+    {
+      "phase": "unavailable-model",
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/x4plus.onnx",
+      "allowed": true
+    },
+    {
+      "phase": "recover-model",
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/x4plus.onnx",
+      "allowed": true
+    },
+    {
+      "phase": "recover-model",
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.asyncify.mjs",
+      "allowed": true
+    },
+    {
+      "phase": "recover-model",
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.asyncify.wasm",
+      "allowed": true
+    },
+    {
+      "phase": "offline",
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/",
+      "allowed": true
+    },
+    {
+      "phase": "offline-recovered",
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/",
+      "allowed": true
+    },
+    {
+      "phase": "offline-recovered",
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/main.mjs",
+      "allowed": true
+    }
+  ],
+  "violations": [],
+  "failedRequests": [
+    {
+      "phase": "offline",
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/",
+      "failure": "net::ERR_INTERNET_DISCONNECTED"
+    }
+  ],
+  "tests": [
+    {
+      "file": "practical-portrait1080x1620.jpg",
+      "w": 1080,
+      "h": 1620,
+      "ow": 2560,
+      "oh": 3840,
+      "tiles": 35,
+      "location": "gpu-buffer",
+      "inferenceMs": 46765.39999973774,
+      "inferenceTotalMs": 47506.89999997616,
+      "totalMs": 52763.89999997616,
+      "finalResults": [
+        {
+          "plus": true,
+          "finishMs": 3838.2999999523163,
+          "exportMs": 326.5,
+          "bytes": 665386
+        }
+      ],
+      "kernelCount": 0,
+      "gpuTypes": [],
+      "heartbeat": {
+        "maxGap": 22.600000023841858,
+        "ticks": 2638
+      }
+    }
+  ],
+  "negatives": {
+    "modelUnavailable": {
+      "error": "Error: Error: Model asset unavailable. Reconnect and retry; no photo upload or alternate inference.\n    at init (http://127.0.0.1:8176/worker.mjs:20:193)\n    at async self.onmessage (http://127.0.0.1:8176/worker.mjs:57:83)"
+    },
+    "recoverModel": {
+      "ok": true,
+      "device": {
+        "vendor": "nvidia",
+        "architecture": "pascal",
+        "device": "",
+        "description": "",
+        "maxBuffer": 2147483648,
+        "maxStorageBufferBindingSize": 2147483644,
+        "isFallbackAdapter": false
+      }
+    },
+    "offlineNavigation": {
+      "error": "Error: page.goto: net::ERR_INTERNET_DISCONNECTED at http://127.0.0.1:8176/\nCall log:\n\u001b[2m  - navigating to \"http://127.0.0.1:8176/\", waiting until \"load\"\u001b[22m\n"
+    },
+    "offlineRecovered": true
+  },
+  "coldInit": {
+    "info": {
+      "vendor": "nvidia",
+      "architecture": "pascal",
+      "device": "",
+      "description": "",
+      "maxBuffer": 2147483648,
+      "maxStorageBufferBindingSize": 2147483644,
+      "isFallbackAdapter": false
+    },
+    "modelFetchMs": 279.89999997615814,
+    "modelBytes": 67052869,
+    "sessionInitMs": 3032,
+    "initTotalMs": 3589.399999976158
+  },
+  "warmInit": {
+    "info": {
+      "vendor": "nvidia",
+      "architecture": "pascal",
+      "device": "",
+      "description": "",
+      "maxBuffer": 2147483648,
+      "maxStorageBufferBindingSize": 2147483644,
+      "isFallbackAdapter": false
+    },
+    "modelFetchMs": null,
+    "modelBytes": 67052869,
+    "sessionInitMs": 1581.7000000476837,
+    "initTotalMs": 1634.3000000715256
+  },
+  "peakRssKb": 2438820,
+  "rssSamples": 103,
+  "peakByPhase": {
+    "page startup": 402328,
+    "cold": 888376,
+    "warm": 1054636,
+    "practical-portrait1080x1620.jpg": 1981284,
+    "unavailable-model": 2001368,
+    "recover-model": 2438820
+  },
+  "dedicatedGpuPeakBytes": null,
+  "memoryErrors": []
+}

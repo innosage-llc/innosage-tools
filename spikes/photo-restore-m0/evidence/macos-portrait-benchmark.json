@@ -1,0 +1,114 @@
+{
+  "browser": "159.0.8154.113",
+  "platform": "darwin",
+  "requests": [
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/main.mjs",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/worker.mjs",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/node_modules/onnxruntime-web/dist/ort.webgpu.min.mjs",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/finish.mjs",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/x4plus.onnx",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.asyncify.mjs",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.asyncify.wasm",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/",
+      "allowed": true
+    }
+  ],
+  "violations": [],
+  "warnings": [],
+  "tests": [
+    {
+      "file": "practical-portrait1080x1620.jpg",
+      "w": 1080,
+      "h": 1620,
+      "ow": 2560,
+      "oh": 3840,
+      "tiles": 35,
+      "location": "gpu-buffer",
+      "inferenceMs": 14566.299999952316,
+      "inferenceTotalMs": 14771.800000011921,
+      "totalMs": 16395.59999999404,
+      "finalResults": [
+        {
+          "plus": true,
+          "finishMs": 1298.5,
+          "exportMs": 108.90000000596046,
+          "bytes": 665752
+        }
+      ],
+      "kernelCount": 0,
+      "gpuTypes": [],
+      "heartbeat": {
+        "maxGap": 22.200000017881393,
+        "ticks": 819
+      }
+    }
+  ],
+  "coldInit": {
+    "info": {
+      "vendor": "apple",
+      "architecture": "metal-3",
+      "device": "",
+      "description": "",
+      "maxBuffer": 4294967292,
+      "maxStorageBufferBindingSize": 4294967292,
+      "isFallbackAdapter": false
+    },
+    "modelFetchMs": 36.60000002384186,
+    "modelBytes": 67052869,
+    "sessionInitMs": 836.4000000059605,
+    "initTotalMs": 910.0999999940395
+  },
+  "warmInit": {
+    "info": {
+      "vendor": "apple",
+      "architecture": "metal-3",
+      "device": "",
+      "description": "",
+      "maxBuffer": 4294967292,
+      "maxStorageBufferBindingSize": 4294967292,
+      "isFallbackAdapter": false
+    },
+    "modelFetchMs": null,
+    "modelBytes": 67052869,
+    "sessionInitMs": 489.80000001192093,
+    "initTotalMs": 497.90000000596046
+  },
+  "offlineNavigation": true,
+  "peakRssKb": 2610160,
+  "rssSamples": 36
+}

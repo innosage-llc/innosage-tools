@@ -1,0 +1,11 @@
+{
+  "mode": "Chromium network emulation, model asset only; localhost server, fresh profile/no-store/cache disabled; not CDN speed",
+  "browser": "159.0.8154.113",
+  "downloadMbps": 25,
+  "rttMs": 50,
+  "bytes": 67052869,
+  "firstByteMs": 59.099999994039536,
+  "elapsedMs": 21532.70000001788,
+  "digest": "da7e34e305aea7aa4bb80f0c211844b6f0c2963f316d28b4bd3c30570cb00063",
+  "effectiveMbps": 24.912015306931064
+}
