@@ -1,3 +1,13 @@
+# Active task: local-only Tools release identity and provenance (2026-12-28)
+
+Scoped Founder-approved engineering: local native CI, no GitHub Actions runs,
+no real deploy, key/identity creation, account settings or permissions changes.
+Lead owns adapter integration; two bounded workers own provenance and auth helper
+modules; independent review follows. Fresh Hub session tools-local-release-identity.
+Prior Photo Restore accepted evidence retained separately.
+
+---
+
 # Active task: Tools #113 — real Drive vertical slice
 
 V1 root lead sole executor; independent reviewer /root/review_113 read-only.

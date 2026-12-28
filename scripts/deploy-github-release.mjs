@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { sha256 } from './tools-export.mjs';
+import { localEnvelopeDigest, parseLocalEnvelope, verifyPublishedLocalProvenance } from './deploy-local-provenance.mjs';
 
 const REPO = 'innosage-llc/innosage-tools';
 const WORKFLOW = REPO + '/.github/workflows/deploy-tools.yml';
@@ -30,7 +31,28 @@ export function releaseRecords(artifact, identity) {
   return bytes;
 }
 
-export function createReleasePublisher(run, request = fetch) {
+export function createReleasePublisher(run, request = fetch, localProof) {
+  const provenanceName = 'release-provenance.json';
+  let proofBytes;
+  let localEnvelope;
+  if (localProof !== undefined) {
+    if (!Buffer.isBuffer(localProof?.bytes)) throw new Error('Verified local provenance bytes are required.');
+    proofBytes = Buffer.from(localProof.bytes);
+    localEnvelope = parseLocalEnvelope(proofBytes);
+    if (localEnvelopeDigest(localEnvelope) !== localProof.digest) throw new Error('Local provenance digest differs.');
+  }
+  function recordsFor(artifact, identity) {
+    const records = releaseRecords(artifact, identity);
+    if (localEnvelope) {
+      const p = localEnvelope.payload;
+      if (p.kind !== 'innosage.tools.local-staging/v1' ||
+          ['sourceRevision', 'version', 'buildHash', 'configHash', 'stagingTag', 'assetManifestSha256'].some(field => p[field] !== identity[field]) ||
+          p.releaseRecordSha256 !== sha256(records.get('release.json'))) throw new Error('Local provenance does not match retained records.');
+      verifyPublishedLocalProvenance({envelopeBytes:proofBytes,publicKey:localProof.publicKey,releaseRecordBytes:records.get('release.json'),assetManifestBytes:records.get('release-assets.json')});
+      records.set(provenanceName, proofBytes);
+    }
+    return records;
+  }
   const gh = (...args) => run('gh', [...args, '--repo', REPO]);
   const api = (...args) => run('gh', ['api', ...args], true);
   const attest = (artifact, sha) => gh('attestation', 'verify', join(artifact, 'release-assets.json'),
@@ -50,12 +72,13 @@ export function createReleasePublisher(run, request = fetch) {
         throw new Error(`GitHub release asset ${asset.name} differs from the retained artifact.`);
       }
     }
-    return ASSETS.filter(name => !release.assets.some(asset => asset.name === name));
+    return [...records.keys()].filter(name => !release.assets.some(asset => asset.name === name));
   }
   return {
     preflight({ artifact, identity, tag, prerelease = false }) {
-      const records = releaseRecords(artifact, identity);
-      attest(artifact, identity.sourceRevision);
+      const records = recordsFor(artifact, identity);
+      if (localEnvelope) { if (prerelease) throw new Error('Local signed production provenance is not a legacy staging prerelease.'); }
+      else attest(artifact, identity.sourceRevision);
       if (api(`repos/${REPO}`, '--jq', '.permissions.push') !== 'true') {
         throw new Error('GitHub release publication requires write access to innosage-tools.');
       }
@@ -70,9 +93,12 @@ export function createReleasePublisher(run, request = fetch) {
     async publish({ artifact, receipt, origins, assertActive = async () => {} }) {
       const { tag, sourceRevision, version, deploymentId, url } = receipt;
       const prerelease = receipt.environment === 'staging';
-      const records = releaseRecords(artifact, receipt);
+      const records = recordsFor(artifact, receipt);
+      if (localEnvelope && receipt.localProvenance !== localProof.digest) throw new Error('Local release receipt does not bind its signed provenance.');
       for (const origin of origins) {
         for (const [name, bytes] of records) {
+          // Local proof is generated after staging readback, outside immutable public out/.
+          if (name === provenanceName) continue;
           const response = await request(new URL(`/tools/${name}`, origin), {
             signal: AbortSignal.timeout(30_000), cache: 'no-store',
           });
@@ -106,7 +132,8 @@ export function createReleasePublisher(run, request = fetch) {
             '', `- Source commit: \`${sourceRevision}\``, `- Build SHA-256: \`${receipt.buildHash}\``,
             `- Signed asset manifest SHA-256: \`${receipt.assetManifestSha256}\``,
             `- [Deployed release record](${url}/tools/release.json)`,
-            `- [GitHub artifact attestation (JSON)](https://api.github.com/repos/${REPO}/attestations/sha256:${receipt.assetManifestSha256})`,
+            localEnvelope ? `- Local Ed25519 staging provenance (release-provenance.json): \`${localProof.digest}\`. Verify with the independently pinned InnoSage release signer key.`
+              : `- [GitHub artifact attestation (JSON)](https://api.github.com/repos/${REPO}/attestations/sha256:${receipt.assetManifestSha256})`,
             `- [Verify this build](https://github.com/${REPO}/blob/${sourceRevision}/docs/runbooks/tools-deployment.md#verify-the-build)`, '',
           ].join('\n'));
           gh('release', 'create', tag, '--verify-tag', '--draft', '--latest=false',
@@ -121,7 +148,13 @@ export function createReleasePublisher(run, request = fetch) {
 
       const missing = checkAssets(release, records, prerelease, tag);
       if (release.draft) {
-        if (missing.length) gh('release', 'upload', tag, ...missing.map(name => join(artifact, name)));
+        if (missing.length) {
+          const temporary = proofBytes && missing.includes(provenanceName) ? mkdtempSync(join(tmpdir(), 'tools-local-provenance-')) : null;
+          try {
+            if (temporary) writeFileSync(join(temporary, provenanceName), proofBytes, { mode: 0o600 });
+            gh('release', 'upload', tag, ...missing.map(name => join(name === provenanceName ? temporary : artifact, name)));
+          } finally { if (temporary) rmSync(temporary, { recursive: true, force: true }); }
+        }
         release = find(tag);
         if (!release || checkAssets(release, records, prerelease, tag).length) {
           throw new Error('The GitHub Release draft is missing verified assets.');
