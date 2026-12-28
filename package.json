@@ -1,12 +1,12 @@
 {
   "name": "innosage-tools",
-  "version": "0.1.27",
+  "version": "0.1.28",
   "type": "module",
   "private": true,
   "scripts": {
     "dev": "next dev",
     "dev:with-secrets": "infisical run -- next dev",
-    "prebuild": "node scripts/prepare-video-scissors.mjs && node scripts/prepare-byos.mjs && node scripts/prepare-workspace.mjs && python3 scripts/prepare-sidesend.py",
+    "prebuild": "node scripts/prepare-video-scissors.mjs && node scripts/prepare-byos.mjs && node scripts/prepare-workspace.mjs && python3 scripts/prepare-sidesend.py && node app/photo-restore/engine/prepare.mjs",
     "build": "next build",
     "postbuild": "node scripts/tools-export.mjs",
     "start": "next start",
@@ -81,6 +81,7 @@
     "konva": "10.9.0",
     "lucide-react": "^0.563.0",
     "next": "16.1.6",
+    "onnxruntime-web": "1.31.1",
     "qrcode": "^1.5.4",
     "react": "19.2.3",
     "react-dom": "19.2.3",

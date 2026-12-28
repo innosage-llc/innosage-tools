@@ -89,6 +89,11 @@ const tools = [
       "Split large audio files into smaller chunks based on a target size.",
   },
   {
+    name: "Photo Restore · 预览版",
+    path: "/photo-restore",
+    description: "Review local GPU restoration of JPEG and PNG images with a one-time verified model download and local caching; no photo uploads.",
+  },
+  {
     name: "Image Joiner",
     path: "/image-joiner",
     description:
@@ -144,7 +149,7 @@ const faqs = [
   {
     question: "Which tasks can InnoSage DevTools handle?",
     answer:
-      "The collection covers editable image remakes, QR codes, direct file sharing, Markdown-to-PDF conversion, audio splitting, image joining, SVG conversion, recording, meeting repair, video trimming, PNG frame extraction, and video-to-GIF conversion.",
+      "The collection covers editable image remakes, QR codes, direct file sharing, Markdown-to-PDF conversion, audio splitting, photo restoration review, image joining, SVG conversion, recording, meeting repair, video trimming, PNG frame extraction, and video-to-GIF conversion.",
   },
 ] as const;
 
@@ -382,6 +387,18 @@ export default function ToolsIndexPage() {
             </div>
           </Link>
 
+          <Link href="/photo-restore" className="group">
+            <div className="bg-white border border-zinc-200 rounded-2xl p-6 hover:shadow-md hover:border-zinc-300 transition-all h-full flex flex-col">
+              <div className="w-12 h-12 bg-orange-100 rounded-xl flex items-center justify-center mb-4 group-hover:scale-110 transition-transform">
+                <Maximize2 className="text-orange-600" size={24} />
+              </div>
+              <h3 className="text-xl font-bold text-zinc-900 mb-2">Photo Restore <span className="text-sm font-medium text-orange-700">Preview</span></h3>
+              <p className="text-zinc-500 mb-6 flex-1">Restore photos on your device, compare against the originals, and export at full resolution. Free preview: compatible desktop GPU required. First use downloads a verified ~67 MB model from its external model-hosting source. Photos stay on your device.</p>
+              <div className="flex items-center text-sm font-medium text-zinc-900 group-hover:text-orange-600 transition-colors">
+                Review Tool <ArrowRight size={16} className="ml-2" />
+              </div>
+            </div>
+          </Link>
           {/* Tool Card: Image Joiner */}
           <Link href="/image-joiner" className="group">
             <div className="bg-white border border-zinc-200 rounded-2xl p-6 hover:shadow-md hover:border-zinc-300 transition-all h-full flex flex-col">

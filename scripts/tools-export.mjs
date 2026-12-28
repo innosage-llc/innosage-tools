@@ -16,9 +16,18 @@ export const sideSendBundles = new Set([
   'sidesend-host-prod-0.3.5.cmd',
 ]);
 
+export const photoRestoreAssets = new Set([
+  'photo-restore-engine/worker.mjs', 'photo-restore-engine/finish.mjs',
+  'model-setup/photo-restore.mjs', 'photo-restore-engine/model-graph.gz', 'photo-restore-engine/model-offsets.json',
+  'photo-restore-engine/REAL-ESRGAN-LICENSE.txt',
+  'photo-restore-engine/ONNX-RUNTIME-LICENSE.txt', 'photo-restore-engine/ONNX-RUNTIME-THIRD-PARTY-NOTICES.txt',
+  'photo-restore-engine/runtime/ort.webgpu.min.mjs',
+  'photo-restore-engine/runtime/ort-wasm-simd-threaded.asyncify.mjs',
+  'photo-restore-engine/runtime/ort-wasm-simd-threaded.asyncify.wasm.gz',
+]);
 export const toolDocuments = [
   'index', 'audio-splitter', 'image-joiner', 'lan-share', 'markdown-to-pdf', 'meeting-fixer', 'qrcode',
-  'recorder', 'sidesend', 'source', 'svg-to-image', 'url-to-qrcode', 'video-scissors', 'video-to-gif', 'visual-remix',
+  'photo-restore', 'recorder', 'sidesend', 'source', 'svg-to-image', 'url-to-qrcode', 'video-scissors', 'video-to-gif', 'visual-remix',
 ];
 
 export function sha256(bytes, encoding = 'hex') {
@@ -45,6 +54,7 @@ export function documentPolicy(html, connectToGitHub = false, sideSend = false) 
 }
 
 export function applyExportPolicy(directory) {
+  makeAssetManifest(directory,{sourceRevision:'verify-export',version:'verify-export'});
   const headers = ['https://tools-staging.innosage.co/*\n  X-Robots-Tag: noindex'];
   for (const document of toolDocuments) {
     const file = join(directory, `${document}.html`);
@@ -56,6 +66,10 @@ export function applyExportPolicy(directory) {
     writeFileSync(file, html.replace('<head>', `<head>${meta}`));
     const routes = document === 'index'
       ? ['/', '/tools', '/tools/', '/index.html', '/tools/index.html']
+      : ['photo-restore', 'image-joiner'].includes(document)
+      // These disjoint prefixes cover slash and HTML aliases without exceeding
+      // the 100-rule Pages limit; the Photo Restore prefix also covers its local worker.
+      ? [`/${document}*`, `/tools/${document}*`]
       : [`/${document}`, `/${document}/`, `/tools/${document}`, `/tools/${document}/`, `/${document}.html`, `/tools/${document}.html`];
     const line = `  Content-Security-Policy: ${policy}; frame-ancestors 'none'`;
     if (line.length > 2000) throw new Error(`Pages header too long for ${document}`);
@@ -70,6 +84,9 @@ export function applyExportPolicy(directory) {
   for (const prefix of ['', '/tools']) {
     headers.push(`${prefix}/sidesend-link/bridge-sw.js\n  Content-Type: text/javascript; charset=utf-8\n  Cache-Control: no-cache\n  X-Content-Type-Options: nosniff`);
   }
+  for (const prefix of ['', '/tools']) {
+    headers.push(`${prefix}/model-setup/photo-restore.mjs\n  Content-Security-Policy: default-src 'none'; script-src 'self'; connect-src 'self' https://modelscope.cn/models/amd/realesrgan-x4plus/resolve/2addd562faa69c3b152882f5337ae6c5e2f0fb75/RealESRGAN_x4plus.pth https://cdn-lfs-cn-1.modelscope.cn https://huggingface.co/amd/realesrgan-x4plus/resolve/bda69abcaf525425b371622349e975245ae090c2/RealESRGAN_x4plus.pth https://*.cdn.hf.co; worker-src 'none'; base-uri 'none'\n  Referrer-Policy: no-referrer\n  X-Content-Type-Options: nosniff`);
+  }
   if (headers.length > 100) throw new Error('Too many Pages header rules');
   writeFileSync(join(directory, '_headers'), `${headers.join('\n\n')}\n`);
 }
@@ -82,7 +99,12 @@ export function makeAssetManifest(directory, release) {
     }
     const isDocument = toolDocuments.some(document => entry === `${document}.html`);
     const isAsset = entry === 'sidesend-link/bridge-sw.js' || sideSendBundles.has(entry) || /^(?:_next\/static|video-scissors\/ffmpeg)\/.+\.(?:js|css|woff2?|wasm(?:\.gz)?)$/.test(entry);
-    if (!isDocument && !isAsset) continue;
+    const photoRestoreAsset = photoRestoreAssets.has(entry);
+    if (/^(?:photo-restore-engine|model-setup)\//.test(entry)&&!photoRestoreAsset&&!['photo-restore-engine/runtime'].includes(entry)) throw new Error('Unexpected asset in Photo Restore; weights must not be published: '+entry);
+    if (/\.(?:onnx|pth|safetensors)$/i.test(entry)) throw new Error('Trained model weights must not be published: '+entry);
+    if (entry==='photo-restore-engine/model-graph.gz'&&sha256(readFileSync(join(directory,entry)))!=='9e5f0fc95cc69cd828308794965297103514d29e0412fe985f236fe98360833f') throw new Error('Tensor-free graph integrity check failed');
+    if (entry==='photo-restore-engine/model-offsets.json'&&sha256(readFileSync(join(directory,entry)))!=='a237c12b4726172cbbbd5ddb7e99f847983d6929b059e002a6390fb81e34fc6a') throw new Error('Model offset recipe integrity check failed');
+    if (!isDocument && !isAsset && !photoRestoreAsset) continue;
     const path = isDocument ? (entry === 'index.html' ? '/tools/' : `/tools/${entry.slice(0, -5)}`) : `/tools/${entry}`;
     files[path] = sha256(readFileSync(join(directory, entry)));
   }

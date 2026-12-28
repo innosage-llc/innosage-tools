@@ -11,6 +11,7 @@ const noncePattern = /'nonce-([a-f0-9]{32})'/;
 test('only add a fresh bot detection nonce to canonical Tools HTML with a hash policy', async t => {
   const script = await readFile(new URL('../proxy-worker.js', import.meta.url), 'utf8');
   const requests = [];
+  const setupPolicy = "default-src 'none'; script-src 'self'; connect-src 'self' https://modelscope.cn/models/amd/realesrgan-x4plus/resolve/2addd562faa69c3b152882f5337ae6c5e2f0fb75/RealESRGAN_x4plus.pth https://cdn-lfs-cn-1.modelscope.cn https://huggingface.co/amd/realesrgan-x4plus/resolve/bda69abcaf525425b371622349e975245ae090c2/RealESRGAN_x4plus.pth https://*.cdn.hf.co; worker-src 'none'; base-uri 'none'";
   const worker = new Miniflare(convertV4MiniflareOptions({
     modules: true,
     script,
@@ -20,6 +21,7 @@ test('only add a fresh bot detection nonce to canonical Tools HTML with a hash p
       requests.push(url);
       if (url.hostname !== pages) return new Response('company site');
       if (url.pathname === '/source/') return new Response(null, { status: 308, headers: { Location: '/source' } });
+      if (url.pathname === '/model-setup/photo-restore.mjs') return new Response('model setup module', {headers:{'Content-Type':'text/javascript; charset=utf-8','Content-Security-Policy':setupPolicy,'Referrer-Policy':'no-referrer'}});
       if (url.pathname === '/release.json') return Response.json({ version: '0.1.19' });
       return new Response(html, {
         headers: {
@@ -48,6 +50,10 @@ test('only add a fresh bot detection nonce to canonical Tools HTML with a hash p
     nonces.push(nonce);
   }
   assert.equal(new Set(nonces).size, nonces.length);
+  const modelSetup = await get('/tools/model-setup/photo-restore.mjs');
+  assert.equal(modelSetup.headers.get('Content-Security-Policy'), setupPolicy);
+  assert.match(modelSetup.headers.get('Content-Type'), /^text\/javascript/);
+  assert.equal(await modelSetup.text(), 'model setup module');
   const asset = await get('/tools/release.json');
   assert.deepEqual(await asset.json(), { version: '0.1.19' });
   assert.equal(asset.headers.get('Content-Security-Policy'), null);
