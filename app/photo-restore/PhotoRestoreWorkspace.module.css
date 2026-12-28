@@ -110,3 +110,8 @@
 .operations progress::-webkit-progress-bar {background:#e2e4e7}
 .operations progress::-webkit-progress-value {background:var(--accent)}
 .operations progress::-moz-progress-bar {background:var(--accent)}
+
+.modelControl {font-size:11px;color:var(--muted)}
+.modelControl p {margin:6px 0;line-height:1.45}
+.modelControl a {text-decoration:underline;color:#8b411d}
+.modelControl summary {cursor:pointer;padding:4px 0}

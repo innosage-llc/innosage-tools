@@ -27,7 +27,7 @@ const report={requests,violations,errors,peakKbByPhase:{},cases:[],checks:{}};
 const cdp=await browser.newBrowserCDPSession();const gpu=await cdp.send('SystemInfo.getInfo');report.renderer=gpu.gpu.auxAttributes?.glRenderer;report.browser=browser.version();
 await context.route('**/*',async route=>{
   const req=route.request(),u=new URL(req.url());const allowed=u.origin===origin&&['GET','HEAD'].includes(req.method())&&!req.postData()&&
-  (/^\/tools\/photo-restore\/?$/.test(u.pathname)||/^\/tools\/_next\/static\//.test(u.pathname)||
+  (/^\/tools\/photo-restore\/?$/.test(u.pathname)||/^\/tools\/_next\/static\//.test(u.pathname)||u.pathname==='/tools/model-setup/photo-restore.mjs'||
   /^\/tools\/photo-restore-engine\/(?:[a-z0-9.\-]+\.mjs|runtime\/[a-z0-9.\-]+)$/i.test(u.pathname)||/^\/tools\/(?:favicon.ico|apple-icon.png|icon[12].png)$/.test(u.pathname))&&
   !/\.onnx|\.pth|private-fixture/i.test(u.href)&&(!u.search||(/^\/tools\/(?:icon[12]|apple-icon)\.png$/.test(u.pathname)&&[...u.searchParams.keys()].every(k=>/^(?:icon[12]|apple-icon)\.[a-z0-9]+\.png$/.test(k))));
   requests.push({path:u.pathname,method:req.method(),allowed});if(allowed)await route.continue();else{violations.push(u.pathname);await route.abort();}
@@ -38,7 +38,7 @@ async function sample(){if(sampling)return;sampling=true;try{
   if(process.platform==='win32'){const ids=(await cdp.send('SystemInfo.getProcessInfo')).processInfo.map(x=>x.id);const sum=Number(execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',`(Get-Process -Id ${ids.join(',')} -ErrorAction SilentlyContinue | Measure-Object WorkingSet64 -Sum).Sum`],{encoding:'utf8'}).trim())/1024;report.peakKbByPhase[phase]=Math.max(sum,report.peakKbByPhase[phase]||0);}
 }catch{/* sampled metric */}finally{sampling=false;}}
 const tmp=await mkdtemp(join(tmpdir(),'photo-restore-large-'));const button=name=>page.getByRole('button',{name,exact:true});
-const file=page.getByLabel('Add photos',{exact:true}),chooser=page.locator('input[accept=".onnx"]');
+const file=page.getByLabel('Add photos',{exact:true}),chooser=page.locator('input[accept=".onnx,.pth"]');
 function pattern(w,h,seed){const im=new pngjs.PNG({width:w,height:h});for(let y=0;y<h;y++)for(let x=0;x<w;x++){
  const i=4*(y*w+x);const band=(Math.floor(x/80)+Math.floor(y/80))%2;const r=(x*7+y*3+seed)%101;
  im.data[i]=(band?155:42)+r;im.data[i+1]=Math.floor(60+180*y/h);im.data[i+2]=Math.floor(50+140*x/w);im.data[i+3]=255;

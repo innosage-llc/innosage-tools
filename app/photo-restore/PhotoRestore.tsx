@@ -3,6 +3,7 @@
 import { useCallback,useEffect,useMemo,useRef,useState } from 'react';
 import {PhotoRestoreWorkspace,type WorkspaceItem} from './PhotoRestoreWorkspace';
 import {PhotoRestoreEngine,type RestoreProgress} from './engine/client';
+import {ModelSetupClient,type SetupProgress} from './engine/setup-client';
 import {type CatalogEntry,type Mode,type Size,type Format,eligibleEntries,mergeEntries,qualify,readEntry,resultKey,outputDimensions,outputName,reserveName,target} from './catalog';
 import {LocalResults,type SavedOutput,getBlob,zipToDisk,copyOutput,copyUnchanged,clearAbandoned,type DestinationCopy} from './storage';
 
@@ -31,12 +32,13 @@ export default function PhotoRestore(){
   const [busy,setBusy]=useState(false),[importing,setImporting]=useState(false),[modelReady,setModelReady]=useState(false);
   const [loadedModel,setLoadedModel]=useState(false);
   const [language,setLanguage]=useState<'zh'|'en'>('zh');
-  const [modelStatus,setModelStatus]=useState('选择本地验证模型 / Select local model'),[status,setStatus]=useState('添加照片，准备开始 / Add photos to begin');
+  const [modelStatus,setModelStatus]=useState('准备本地模型 / Prepare local model'),[status,setStatus]=useState('添加照片，准备开始 / Add photos to begin');
   const [progress,setProgress]=useState(0);
   const [destination,setDestination]=useState<FileSystemDirectoryHandle>();
   const [batch,setBatch]=useState<string[]>([]);
   const [destCopies,setDestCopies]=useState<Record<string,DestinationCopy>>({});
-  const engineRef=useRef<PhotoRestoreEngine|null>(null),storeRef=useRef<LocalResults|null>(null),model=useRef<Blob|null>(null);
+  const engineRef=useRef<PhotoRestoreEngine|null>(null),storeRef=useRef<LocalResults|null>(null),model=useRef<Blob|null>(null),setupRef=useRef<ModelSetupClient|null>(null);
+  const [modelCached,setModelCached]=useState(false);
   const locked=useRef(false),stopped=useRef(false),mounted=useRef(true),thumbPending=useRef(new Set<string>()),thumbURLs=useRef(new Map<string,string>());
   const importId=useRef(0);
   const eng=()=>engineRef.current??(engineRef.current=new PhotoRestoreEngine());
@@ -71,7 +73,7 @@ export default function PhotoRestore(){
   useEffect(()=>{
     mounted.current=true;
     const urls=thumbURLs.current;void clearAbandoned().catch(()=>undefined);
-    return ()=>{mounted.current=false;stopped.current=true;engineRef.current?.dispose();void storeRef.current?.clear();for(const url of urls.values())URL.revokeObjectURL(url);urls.clear();};
+    return ()=>{mounted.current=false;stopped.current=true;engineRef.current?.dispose();setupRef.current?.cancel();void storeRef.current?.clear();for(const url of urls.values())URL.revokeObjectURL(url);urls.clear();};
   },[]);
   // Only the selected image/result has a full-resolution URL.
   useEffect(()=>{
@@ -144,14 +146,32 @@ export default function PhotoRestore(){
   }
 
   async function initialize(file?:File){
-    if(locked.current||(!file&&!model.current))return;
-    if(file)model.current=file;
-    locked.current=true;setBusy(true);stopped.current=false;setModelReady(false);setStatus(tr('验证模型并初始化本地 GPU…','Verifying model and initializing local GPU…'));setModelStatus(tr('正在加载…','Loading…'));
+    if(locked.current)return;
+    locked.current=true;setBusy(true);stopped.current=false;setModelReady(false);setLoadedModel(false);setStatus(tr('正在检查本地模型…','Checking for cached model…'));setModelStatus(tr('正在准备…','Preparing…'));
     try{
-      await eng().init(p=>setProgress(progressValue(p)),model.current!);
+      if(file||!model.current){
+        const setup=setupRef.current??(setupRef.current=new ModelSetupClient());
+        const prepared=await setup.prepare(file,(p:SetupProgress)=>{
+          const v=p.phase==='checking'?0:p.phase==='download'?Math.round(65*p.fraction):p.phase==='verify'?Math.round(65+15*p.fraction):Math.round(80+5*p.fraction);
+          setProgress(v);
+          if(p.phase==='download')setStatus(tr(`正在下载模型 ${Math.round(p.fraction*100)}%（约 67 MB）`,`Downloading model ${Math.round(p.fraction*100)}% (~67 MB)`));
+          else if(p.phase==='verify')setStatus(tr('正在校验并准备模型…','Verifying and preparing model…'));
+          else if(p.phase==='cache')setStatus(tr('正在读取或保存本地模型缓存…','Reading or saving local model cache…'));
+        });
+        if(stopped.current||!mounted.current)throw new DOMException('Cancelled','AbortError');
+        model.current=prepared.blob;setModelCached(prepared.persisted);
+      }
+      setStatus(tr('正在初始化本地 GPU…','Initializing local GPU…'));
+      await eng().init(p=>setProgress(Math.round(85+15*progressValue(p)/100)),model.current!);
+      if(stopped.current||!mounted.current)throw new DOMException('Cancelled','AbortError');
       setLoadedModel(true);setModelReady(true);setModelStatus(tr('模型就绪 · 本地 GPU','Model ready · Local GPU'));setStatus(tr('模型就绪','Model ready'));
-    }catch(e){setLoadedModel(!!model.current);setModelStatus(tr('模型未就绪 · 重试','Model not ready · retry'));setStatus(message(e));}
-    finally{locked.current=false;setBusy(false);setProgress(0);}
+    }catch(e){
+      setLoadedModel(false);
+      setModelStatus(tr('模型未就绪 · 重试','Model not ready · retry'));
+      const reason=message(e);
+      const localized=reason.includes('Hardware WebGPU')?'此设备不支持硬件 WebGPU。请使用兼容的电脑 Chrome 或 Edge。':reason.includes('Incorrect local model size')?'模型文件大小不正确。请选择官方 PTH 或校验通过的 ONNX。':reason.includes('checksum mismatch')?'模型校验失败。请重新下载官方文件。':reason.includes('download unavailable')||reason.includes('download incomplete')?'模型下载未完成。请重试，或下载官方 PTH 后导入。':reason;
+      setStatus(stopped.current||isCancelled(e)?tr('模型准备已停止，可重试','Model setup stopped; retry when ready'):tr(localized,reason));
+    }finally{locked.current=false;setBusy(false);setProgress(0);}
   }
   async function chooseDestination(){
     if(locked.current)return;
@@ -231,7 +251,7 @@ export default function PhotoRestore(){
       setBusy(false);locked.current=false;
     }
   }
-  function stop(){if(!locked.current||importing)return;stopped.current=true;eng().cancel();setModelReady(false);setStatus(tr('正在停止…','Stopping…'));}
+  function stop(){if(!locked.current||importing)return;stopped.current=true;setupRef.current?.cancel();eng().cancel();setModelReady(false);setStatus(tr('正在停止…','Stopping…'));}
   async function exportSelected(){
     if(!result||locked.current)return;
     locked.current=true;setImporting(true);
@@ -251,7 +271,7 @@ export default function PhotoRestore(){
     canProcess={visible.length>0&&loadedModel} hasResult={!!result} onImport={importFiles} onSelect={setSelectedId}
     onRemove={removeSelected} onClear={()=>void clear()} onMode={setMode} onSize={changeSize} onFormat={setFormat}
     onChooseDestination={()=>void chooseDestination()} onUseDownloads={destination?()=>{if(!locked.current)setDestination(undefined);}:undefined} onProcessSelected={()=>void run(false)} onProcessBatch={()=>void run(true)}
-    onStop={stop} onExportSelected={()=>void exportSelected()} onLoadModel={file=>void initialize(file)} modelFileRequired={!modelReady}
+    onStop={stop} onExportSelected={()=>void exportSelected()} onLoadModel={file=>void initialize(file)} modelCached={modelCached}
     language={language} onLanguage={setLanguage} onSample={()=>void loadSample()} onNeedThumbnail={thumbnail}
     hasBatch={batchOutputs.length>0&&!destination} onExportBatch={()=>void exportBatch()}/>;
 }

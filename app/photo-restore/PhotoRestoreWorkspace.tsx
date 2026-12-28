@@ -49,7 +49,7 @@ export type WorkspaceProps = {
   onStop: () => void;
   onExportSelected: () => void;
   onLoadModel?: (file?: File) => void;
-  modelFileRequired?: boolean;
+  modelCached?: boolean;
   language?: 'zh' | 'en';
   onLanguage?: (language: 'zh' | 'en') => void;
   onSample?: () => void;
@@ -262,7 +262,7 @@ export function PhotoRestoreWorkspace(props: WorkspaceProps) {
         <div className={styles.mark}><Images size={22}/></div>
         <div><h1>Photo Restore</h1><p>{t('本地增强 · 保留原片', 'Local enhancement · Originals preserved')}</p></div>
       </div>
-      <div className={styles.readiness} aria-live="polite"><ShieldCheck size={15}/><div>{props.modelStatus}{props.modelFileRequired && !props.modelReady && <p>{t('验证版：本次会话请选择经过校验的本地模型文件（不会上传）', 'Verification build: select a verified local model file for this session (not uploaded).')}</p>}</div></div>
+      <div className={styles.readiness} aria-live="polite"><ShieldCheck size={15}/><div><span>{props.modelStatus}</span>{!props.modelReady && <p>{t('首次准备模型约 67 MB，之后优先使用本地缓存。', 'First model setup downloads ~67 MB; later uses prefer the local cache.')}</p>}{props.modelReady&&<p>{props.modelCached?t('已保存模型缓存','Model cached locally'):t('仅本次会话可用','Model available for this session')}</p>}</div></div>
       <div className={styles.importControls}>
         {props.onLanguage && <button type="button" aria-label={t('切换为英文', 'Switch to Chinese')} onClick={() => props.onLanguage?.(zh ? 'en' : 'zh')}>{zh ? 'EN' : '中文'}</button>}
         <input ref={element => { folder.current = element; element?.setAttribute('webkitdirectory', ''); }} type="file" multiple hidden aria-label={t('导入文件夹', 'Import folder')} onChange={event => {
@@ -326,8 +326,14 @@ export function PhotoRestoreWorkspace(props: WorkspaceProps) {
           <button type="button" onClick={props.onChooseDestination}><FolderOpen size={14}/>{t('选择保存位置','Choose destination')}</button>{props.onUseDownloads&&<button type="button" onClick={props.onUseDownloads}>{t('使用浏览器下载','Use browser downloads')}</button>}
         </fieldset>
         {showModelControl && <div className={styles.modelControl}>
-          <input ref={modelFile} type="file" accept=".onnx" hidden onChange={event => {const file = event.currentTarget.files?.[0]; if (file) props.onLoadModel?.(file);event.currentTarget.value = '';}}/>
-          <button type="button" disabled={importing} onClick={() => props.modelFileRequired ? modelFile.current?.click() : props.onLoadModel?.()}>{props.modelFileRequired ? t('选择本地模型','Choose local model') : t('准备本地模型','Prepare local model')}</button>
+          <button type="button" className={styles.primary} disabled={importing} onClick={() => props.onLoadModel?.()}>{t('准备模型（免费）','Prepare model (free)')}</button>
+          <p>{t('首次点击从 AMD 的 Hugging Face 模型库下载约 67 MB，校验后尝试本机缓存。下载服务仅收到常规连接信息（如 IP），不会收到照片、文件名；不需要账号。浏览器可能清理模型缓存。','First click downloads ~67 MB from AMD’s Hugging Face model repository, verifies it and caches locally when storage is available. Download hosts receive normal connection data (such as IP), not photos or filenames. No account required. Browser cache may be cleared.')}</p>
+          <details><summary>{t('下载失败？手动导入模型','Download failed? Import model manually')}</summary>
+            <p><a href="https://github.com/xinntao/Real-ESRGAN/releases/download/v0.1.0/RealESRGAN_x4plus.pth" target="_blank" rel="noopener noreferrer">{t('下载原作者的 PTH','Download original PTH')}</a></p>
+            <input ref={modelFile} type="file" accept=".onnx,.pth" hidden onChange={event => {const file = event.currentTarget.files?.[0]; if (file) props.onLoadModel?.(file);event.currentTarget.value = '';}}/>
+            <button type="button" disabled={importing} onClick={() => modelFile.current?.click()}>{t('导入已下载模型','Import downloaded model')}</button>
+          </details>
+          <p><a href="https://huggingface.co/amd/realesrgan-x4plus/blob/bda69abcaf525425b371622349e975245ae090c2/README.md" target="_blank" rel="noopener noreferrer">{t('模型来源与许可（Real-ESRGAN）','Model provenance & license (Real-ESRGAN)')}</a></p>
         </div>}
         <div className={styles.operations}>
           <div className={styles.progressLabel}><span>{t('处理进度','Progress')}</span><span>{Math.round(clamp(props.progress, 0, 100))}%</span></div>

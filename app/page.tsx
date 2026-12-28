@@ -91,7 +91,7 @@ const tools = [
   {
     name: "Photo Restore · 预览版",
     path: "/photo-restore",
-    description: "Review local GPU restoration of JPEG and PNG images using a verified local model file; no photo uploads.",
+    description: "Review local GPU restoration of JPEG and PNG images with a one-time verified model download and local caching; no photo uploads.",
   },
   {
     name: "Image Joiner",
@@ -393,7 +393,7 @@ export default function ToolsIndexPage() {
                 <Maximize2 className="text-orange-600" size={24} />
               </div>
               <h3 className="text-xl font-bold text-zinc-900 mb-2">Photo Restore <span className="text-sm font-medium text-orange-700">Preview</span></h3>
-              <p className="text-zinc-500 mb-6 flex-1">Restore photos on your device, compare against the originals, and export at full resolution. Review build: requires a verified local model file and a compatible desktop GPU.</p>
+              <p className="text-zinc-500 mb-6 flex-1">Restore photos on your device, compare against the originals, and export at full resolution. Free preview: compatible desktop GPU required. First use downloads a verified ~67 MB model from its external model-hosting source. Photos stay on your device.</p>
               <div className="flex items-center text-sm font-medium text-zinc-900 group-hover:text-orange-600 transition-colors">
                 Review Tool <ArrowRight size={16} className="ml-2" />
               </div>

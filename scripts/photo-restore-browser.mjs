@@ -24,7 +24,7 @@ const violations=[],requests=[],errors=[];
 await context.route('**/*',async route=>{
  const req=route.request(),u=new URL(req.url());
  const allowed=u.origin===origin&&['GET','HEAD'].includes(req.method())&&!req.postData()&&
-  (/^\/tools\/photo-restore\/?$/.test(u.pathname)||/^\/tools\/_next\/static\//.test(u.pathname)||
+  (/^\/tools\/photo-restore\/?$/.test(u.pathname)||/^\/tools\/_next\/static\//.test(u.pathname)||u.pathname==='/tools/model-setup/photo-restore.mjs'||
    /^\/tools\/photo-restore-engine\/(?:worker\.mjs|finish\.mjs|runtime\/[a-z0-9.\-]+)$/i.test(u.pathname)||
    /^\/tools\/(?:favicon.ico|apple-icon.png|icon[0-9]*.png)$/.test(u.pathname))&&
   !u.href.includes('synthetic-private')&&!/\.onnx|\.pth/i.test(u.pathname)&&(!u.search||(/^\/tools\/(?:icon[12]|apple-icon)\.png$/.test(u.pathname)&&[...u.searchParams.keys()].every(key=>/^(?:icon[12]|apple-icon)\.[a-z0-9]+\.png$/.test(key))));
@@ -37,7 +37,7 @@ const cdp=await browser.newBrowserCDPSession();
 const gpu=await cdp.send('SystemInfo.getInfo');report.renderer=gpu.gpu.auxAttributes?.glRenderer;
 let timer,busy=false,phase='';
 async function rss(){if(busy)return;busy=true;try{if(process.platform==='darwin'){const ids=(await cdp.send('SystemInfo.getProcessInfo')).processInfo.map(x=>x.id);const sum=execFileSync('ps',['-o','rss=','-p',ids.join(',')],{encoding:'utf8'}).trim().split(/\s+/).map(Number).reduce((a,b)=>a+b,0);report.peakAggregateRssKb=Math.max(report.peakAggregateRssKb,sum);}}catch{/* sampling advisory */}finally{busy=false;}}
-const choose=page.locator('input[accept=".onnx"]'),files=page.getByLabel('Add photos',{exact:true}),status=page.getByRole('status');
+const choose=page.locator('input[accept=".onnx,.pth"]'),files=page.getByLabel('Add photos',{exact:true}),status=page.getByRole('status');
 const button=(name)=>page.getByRole('button',{name,exact:true});
 function png(w,h,seed=1,transparent=false){const im=new pngjs.PNG({width:w,height:h});for(let n=0;n<w*h;n++){const j=n*4;im.data[j]=(n*31+seed)%256;im.data[j+1]=(n*7+seed*3)%256;im.data[j+2]=(n*13+seed*7)%256;im.data[j+3]=transparent&&n===0?0:255;}return pngjs.PNG.sync.write(im);}
 const input=(name,w,h,seed,transparent=false)=>({name,mimeType:'image/png',buffer:png(w,h,seed,transparent)});
