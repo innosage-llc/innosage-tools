@@ -13,7 +13,7 @@ const canary = encodeURIComponent(fixture);
 const stagingHost = 'https://tools-staging.innosage.co';
 const analytics = /static\.cloudflareinsights\.com|\/cdn-cgi\/zaraz|\/cdn-cgi\/rum|google-analytics\.com|googletagmanager\.com/i;
 const mime = new Map([
-  ['.html', 'text/html'], ['.js', 'application/javascript'], ['.css', 'text/css'], ['.txt', 'text/plain'],
+  ['.mjs', 'application/javascript'], ['.html', 'text/html'], ['.js', 'application/javascript'], ['.css', 'text/css'], ['.txt', 'text/plain'],
   ['.json', 'application/json'], ['.woff2', 'font/woff2'], ['.png', 'image/png'], ['.svg', 'image/svg+xml'],
 ]);
 
@@ -49,7 +49,7 @@ function allowedRequest(request, origin) {
   if ([url.href, ...Object.values(request.headers())].some(value => value.includes(canary) || value.includes(fixture))) return false;
   // Pages can normalize Next's HEAD probe for /tools to the static root.
   if (request.method() === 'HEAD' && url.pathname === '/' && !url.search) return true;
-  const asset = /^\/tools\/(?:_next\/static\/[\w./-]+|video-scissors\/ffmpeg\/[\w.-]+|release(?:-assets)?\.json|(?:icon\d|apple-icon)\.png)$/;
+  const asset = /^\/tools\/(?:_next\/static\/[\w./-]+|video-scissors\/ffmpeg\/[\w.-]+|photo-restore-engine\/(?:runtime\/[\w.-]+|[\w.-]+)|release(?:-assets)?\.json|(?:icon\d|apple-icon)\.png)$/;
   if (asset.test(url.pathname)) return [...url.searchParams.keys()].every(key => /^(?:icon[12]|apple-icon)(?:\.[a-z0-9]+\.png)?$/.test(key));
   const path = url.pathname.replace(/\/$/, '');
   const base = toolDocuments.map(document => document === 'index' ? '/tools' : `/tools/${document}`);

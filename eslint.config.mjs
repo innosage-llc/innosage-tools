@@ -14,6 +14,7 @@ const eslintConfig = defineConfig([
     ".wrangler/**",
     "build/**",
     "public/video-scissors/ffmpeg/**",
+    "public/photo-restore-engine/runtime/**",
     "public/byos-demo/**",
     "public/byos-workspace/**",
     ".byos-real/**",

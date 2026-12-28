@@ -51,8 +51,8 @@ assert.ok(
 );
 assert.equal(collectionPage.url, canonicalUrl);
 assert.equal(collectionPage.mainEntity?.["@type"], "ItemList");
-assert.equal(collectionPage.mainEntity?.numberOfItems, 12);
-assert.equal(collectionPage.mainEntity?.itemListElement?.length, 12);
+assert.equal(collectionPage.mainEntity?.numberOfItems, 13);
+assert.equal(collectionPage.mainEntity?.itemListElement?.length, 13);
 assert.ok(
   collectionPage.mainEntity.itemListElement.some(
     (entry) => entry.item.url === `${canonicalUrl}/visual-remix`,
@@ -89,7 +89,7 @@ assert.equal(
 );
 assert.equal(
   html.match(/<h3(?:\s|>)/g)?.length,
-  12,
+  13,
   "Each listed tool must use an H3 heading under the collection section.",
 );
 
@@ -148,3 +148,9 @@ assert.ok(collectionPage.mainEntity.itemListElement.some(
     entry.item.url === `${canonicalUrl}/lan-share`,
 ));
 console.log("QR File Transfer discovery and page name verified.");
+
+const photoRestore = await readFile(resolve("out/photo-restore.html"), "utf8");
+assert.match(photoRestore, /<link rel="canonical" href="https:\/\/innosage.co\/tools\/photo-restore"/);
+assert.match(html, /href="\/tools\/photo-restore"/);
+assert.ok(collectionPage.mainEntity.itemListElement.some(entry => entry.item.url === canonicalUrl + '/photo-restore'));
+console.log('Photo Restore review discovery and canonical verified.');

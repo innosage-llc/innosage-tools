@@ -61,3 +61,7 @@ next-env.d.ts
 /public/sidesend-lan-*.zip
 /public/sidesend-host-*.command
 /public/sidesend-host-*.cmd
+
+/public/photo-restore-engine/runtime/
+/public/photo-restore-engine/*.onnx
+/public/photo-restore-engine/*.pth

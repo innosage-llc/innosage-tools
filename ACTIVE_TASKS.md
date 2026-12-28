@@ -215,3 +215,8 @@ Production, issue closure, archival and reset are not authorized.
 - Scope: private Windows V0.2 reference; resource, quality and privacy spike in Windows/macOS Chromium, synthetic data only.
 - Evidence and implementation: lead; Windows reference visual and independent Mac/Windows runtime preflight helpers.
 - No M1, distribution of weights/private source, deploy or founder sign-off in this task.
+
+## Photo Restore M1 #178 under #175
+- Founder accepted M0. Staging-only review; no production. Exact model redistribution unresolved; do not package or host weights.
+- Owner: lead, catalog/controller/export, route/SEO, integration and real-device tests. Engine worker and workspace UI scoped to separate helpers.
+- Stop at any unresolved licensing or privacy gate; only review-approved local model setup.

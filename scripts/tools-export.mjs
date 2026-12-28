@@ -16,9 +16,16 @@ export const sideSendBundles = new Set([
   'sidesend-host-prod-0.3.5.cmd',
 ]);
 
+export const photoRestoreAssets = new Set([
+  'photo-restore-engine/worker.mjs', 'photo-restore-engine/finish.mjs',
+  'photo-restore-engine/ONNX-RUNTIME-LICENSE.txt', 'photo-restore-engine/ONNX-RUNTIME-THIRD-PARTY-NOTICES.txt',
+  'photo-restore-engine/runtime/ort.webgpu.min.mjs',
+  'photo-restore-engine/runtime/ort-wasm-simd-threaded.asyncify.mjs',
+  'photo-restore-engine/runtime/ort-wasm-simd-threaded.asyncify.wasm.gz',
+]);
 export const toolDocuments = [
   'index', 'audio-splitter', 'image-joiner', 'lan-share', 'markdown-to-pdf', 'meeting-fixer', 'qrcode',
-  'recorder', 'sidesend', 'source', 'svg-to-image', 'url-to-qrcode', 'video-scissors', 'video-to-gif', 'visual-remix',
+  'photo-restore', 'recorder', 'sidesend', 'source', 'svg-to-image', 'url-to-qrcode', 'video-scissors', 'video-to-gif', 'visual-remix',
 ];
 
 export function sha256(bytes, encoding = 'hex') {
@@ -45,6 +52,7 @@ export function documentPolicy(html, connectToGitHub = false, sideSend = false) 
 }
 
 export function applyExportPolicy(directory) {
+  makeAssetManifest(directory,{sourceRevision:'verify-export',version:'verify-export'});
   const headers = ['https://tools-staging.innosage.co/*\n  X-Robots-Tag: noindex'];
   for (const document of toolDocuments) {
     const file = join(directory, `${document}.html`);
@@ -56,6 +64,10 @@ export function applyExportPolicy(directory) {
     writeFileSync(file, html.replace('<head>', `<head>${meta}`));
     const routes = document === 'index'
       ? ['/', '/tools', '/tools/', '/index.html', '/tools/index.html']
+      : ['photo-restore', 'image-joiner'].includes(document)
+      // These disjoint prefixes cover slash and HTML aliases without exceeding
+      // the 100-rule Pages limit; the Photo Restore prefix also covers its local worker.
+      ? [`/${document}*`, `/tools/${document}*`]
       : [`/${document}`, `/${document}/`, `/tools/${document}`, `/tools/${document}/`, `/${document}.html`, `/tools/${document}.html`];
     const line = `  Content-Security-Policy: ${policy}; frame-ancestors 'none'`;
     if (line.length > 2000) throw new Error(`Pages header too long for ${document}`);
@@ -82,7 +94,9 @@ export function makeAssetManifest(directory, release) {
     }
     const isDocument = toolDocuments.some(document => entry === `${document}.html`);
     const isAsset = entry === 'sidesend-link/bridge-sw.js' || sideSendBundles.has(entry) || /^(?:_next\/static|video-scissors\/ffmpeg)\/.+\.(?:js|css|woff2?|wasm(?:\.gz)?)$/.test(entry);
-    if (!isDocument && !isAsset) continue;
+    const photoRestoreAsset = photoRestoreAssets.has(entry);
+    if (/^photo-restore-engine\//.test(entry)&&!photoRestoreAsset&&!['photo-restore-engine/runtime'].includes(entry)) throw new Error('Unexpected asset in Photo Restore; weights must not be published: '+entry);
+    if (!isDocument && !isAsset && !photoRestoreAsset) continue;
     const path = isDocument ? (entry === 'index.html' ? '/tools/' : `/tools/${entry.slice(0, -5)}`) : `/tools/${entry}`;
     files[path] = sha256(readFileSync(join(directory, entry)));
   }
