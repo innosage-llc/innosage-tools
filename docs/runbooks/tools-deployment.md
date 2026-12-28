@@ -36,7 +36,98 @@ not production. Pushes/PRs to main run checks only. Founder staging acceptance
 and separate production permission are required; running the production command
 is the operator's action under that permission, not an approval mechanism itself.
 
-## Local staging
+## Local-only release service (recommended, activation pending)
+
+Ordinary development uses `npm ci`, `npm run dev` and the native
+`bash scripts/gatekeeper.sh`, without an Infisical login. Only the explicit
+`npm run dev:with-secrets` opt-in uses the legacy secret wrapper. The usual
+read-only/static tools do not need production credentials.
+
+The [protected local release identity runbook](tools-local-release-identity.md)
+describes the independently authorized Mac Studio service, separate staging and
+production machine identities, and synthetic integration tests. The new local
+lane uses the existing Pages project and deployment adapter, no GitHub Actions
+execution or hosted minutes. It is **not live until activation has demonstrated
+actual separate-UID custody, trusted key setup, scoped authentication and safe
+host execution**. No identity, permission, tool installation or workflow setting
+is created or changed by this implementation. The current legacy Actions
+workflow still triggers on PRs to main/main pushes; do not submit or merge a
+local-only PR until the owner approves a safe workflow retirement decision and
+checks any in-flight release dependency. Do not bypass CI with skip markers.
+
+### Exact local artifact and approval procedure
+
+1. In a clean disposable checkout of the exact reviewed source, run the native
+   full gate, build and SEO checks without any deployment secret. `npm run
+   deploy:prepare:staging` retains `out` + records under `.deploy/releases/<SHA>/`
+   without a Cloudflare request or git push. Do not invoke this preparation in a
+   secrets-injected shell. Independently verify the native gate and review against
+   that source tree and exact retained bytes. The trusted service imports a fresh
+   checkout from the fixed origin (never a caller-provided `.git`, index, config,
+   hooks or executable dependency), validated artifact and evidence manifest into
+   its inaccessible service-owned root; deny symlinks, uncontrolled paths, writable
+   ancestors, and untrusted alternate executables. Recompute all hashes there.
+2. The trusted service stores canonical JSON `local-gate-receipt.json` beside
+   `out/`, containing exactly `{kind:"innosage.tools.local-gate/v1",
+   sourceRevision,sourceTree,configHash,buildHash,assetManifestSha256,
+   artifactTreeSha256,nativeGate:"PASS",independentReview:"PASS",reportSha256}`.
+   `artifactTreeSha256` is the additional length-framed hash of *all* artifact
+   entries including `release.json`; retain the original report bytes separately.
+   These are verified evidence, not caller-supplied PASS labels.
+3. Submit only `{operation:"staging",sourceRevision:<full SHA>}` to the separately
+   installed staging-profile worker. It automatically obtains a short-lived
+   credential, permits only the sealed preview upload, records its protected
+   attempt before upload, then checks one unique new provider deployment (not a
+   historical one), exact immutable URL and full existing asset verification.
+   Repeated/uncertain attempts are blocked until operator readback reconciliation;
+   never overwrite an existing accepted staging receipt or blindly reupload.
+4. Check the actual immutable staging app, hosted privacy and exact product
+   acceptance. The trusted operator retains `local-hosted-evidence.json` with
+   exactly `{kind:"innosage.tools.local-hosted/v1",sourceRevision,sourceTree,
+   deploymentId,assetManifestSha256,browserPrivacy:"PASS",productAcceptance:"PASS",
+   reportSha256}`. These canonical evidence files and their raw report bytes are
+   held separately from publicly served `out/`. The service's independently
+   authorized `attestStaging` function re-reads the actual preview, all listed
+   assets, provider metadata, and raw release record bytes; its protected Ed25519
+   staging signer issues `release-provenance.json` binding these exact digests.
+   Do not re-sign an existing provenance envelope or assert evidence not verified.
+5. Integrate only approved code through native CI and permitted merge. Pin the
+   exact actual remote main revision and tree; squash main may differ in commit
+   ID but its tree must equal accepted candidate. An **independently controlled
+   Founder approval signer**, not the engineering agent or staging signer,
+   records explicit authorization, exact provenance digest, current main and
+   previous good production deployment, a unique random nonce and bounded
+   expiry (maximum 24h). Retain canonical `production-approval.json` in the
+   protected folder. The signer must authenticate the actual owner's decision
+   via an approved channel; an arbitrary message, guessed approval or agent
+   assertion is not permission. Agent never sees either private signing key.
+6. Submit `{operation:"production",sourceRevision:<accepted full SHA>}` to the
+   deployed protected local service. Authentication occurs only after the signed
+   candidate and GO checks. The fixed adapter re-reads source/artifact, pinned
+   signers, exact actual preview and previous production before one atomic
+   single-use reservation. It uploads *those same retained bytes* to `main`,
+   captures the rollback ID, verifies immutable and canonical release records,
+   writes a durable pending verified production receipt then marks the protected
+   nonce complete. No build, package installation or arbitrary command with
+   secrets. It publishes the release record, asset manifest and local provenance
+   as GitHub Release assets (GitHub git/API publication is not a workflow run).
+7. On failure, inspect protected state and live provider identity. A reserved
+   nonce or global pending marker with an uncertain upload blocks **all** new
+   production attempts, even fresh approval. Only independently authorized
+   operator reconciliation may resolve it; never clear it from an agent shell.
+   When a verified receipt and completed ledger agree with active production,
+   `resume-production` through the same protected service verifies the original
+   signed approval at reservation time and only completes publication, with no
+   additional upload. If current main advanced after that upload, this historical
+   publication is not approval to deploy newer bytes.
+
+The code intentionally does not start a daemon, configure a socket, create a
+Keychain item, provision access tokens, or install the host runtime. See the
+one-time activation and credential lifecycle procedure in the linked runbook.
+Only a dedicated service principal with independently verified agent denial,
+protected startup configuration, binaries/runtime and ACLs can execute it.
+
+## Legacy local staging
 
 Prerequisites: Node 22+, locked npm dependencies, git/gh, Infisical login with the
 existing Tools project context. No credential values should be passed in commands.
@@ -87,7 +178,7 @@ pointers, not a release lock system. A version tag pointing to another revision
 requires a new reviewed version; it must not be overwritten. Repeating the same
 exact revision can reuse its tag.
 
-## CI staging
+## Legacy CI staging (do not dispatch for local-only work)
 
 GitHub Actions `Tools checks and staging deploy` supports manual staging dispatch
 only. The native checks job also runs on manual dispatch; staging depends on its
@@ -104,6 +195,22 @@ they do not select or create secrets themselves. CI does not expose a production
 dispatch option. Do not run old main-push deployment workflows from old revisions.
 
 ## Verify the build
+
+For a local signed release, download `release-provenance.json`, `release.json`
+and `release-assets.json` from its GitHub Release. Obtain the Ed25519 SPKI public
+key via the separately trusted pinned-key distribution; never trust one supplied
+with the candidate/release. Run locally:
+
+```sh
+node scripts/deploy-local-verify.mjs <pinned-SPKI.pem> release-provenance.json release.json release-assets.json
+```
+
+This proves the pinned signature, source/build identity and exact two record
+bytes. It does not prove every served asset, private gate/hosted evidence,
+Founder approval or current production identity by itself; verify those according
+to the receipt and provider checks. For an already accepted **legacy** GitHub
+Actions-attested release, verify using its original signer below. Never convert
+missing/invalid local proof to a legacy attestation fallback.
 
 Open **Source & release** in Tools and download the asset manifest for the release.
 The staging workflow attests the exact manifest in GitHub after it verifies the
@@ -192,7 +299,9 @@ container/codec/duration and forward/backward seek for direct disk and fallback.
 Do not claim #48 is complete from deployment tests. Keep Epic #47 open until its
 Founder acceptance and separately authorized release are complete.
 
-## Promote the accepted artifact
+## Promote the accepted legacy artifact
+
+For an explicitly authorized legacy receipt (including already attested staging candidates), the existing operator path remains unchanged. The local signed lane above is separate and does not alter or relabel those artifacts.
 
 After Founder staging acceptance and separate production approval, use a clean
 checkout of the accepted full SHA with its retained `.deploy/` candidate:

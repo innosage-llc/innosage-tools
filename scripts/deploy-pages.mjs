@@ -3,7 +3,7 @@
 // no Firebase deployment code or private agentic-core dependency is required.
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { closeSync, cpSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { annotatedTag, createReleasePublisher } from './deploy-github-release.mjs';
@@ -108,11 +108,15 @@ export function cloudflareClient(env = process.env, request = fetch) {
   };
 }
 
-function writeJson(path, value) {
+function writeJson(path, value, durable=false) {
   mkdirSync(dirname(path), { recursive: true });
   const temporary = `${path}.${process.pid}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`);
+  if (durable) {
+    const fd=openSync(temporary,'wx',0o600);
+    try { writeFileSync(fd, `${JSON.stringify(value, null, 2)}\n`);fsyncSync(fd); } finally { closeSync(fd); }
+  } else writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`);
   renameSync(temporary, path);
+  if (durable) { const fd=openSync(dirname(path),'r');try { fsyncSync(fd); } finally { closeSync(fd); } }
 }
 
 export async function verifyRelease(origin, identity, request = fetch) {
@@ -184,6 +188,36 @@ export async function verifyRelease(origin, identity, request = fetch) {
   return { routes: 2, assets: checkedAssets, releaseIdentity: 'PASS' };
 }
 
+// Credential-free preparation. The protected local release service accepts only
+// a retained export that has already passed its independent native gate.
+export function prepareStagingArtifact({ root = process.cwd(), run = (executable, args, capture) => command(root, executable, args, capture) } = {}) {
+  const git = args => run('git', args, true);
+  if (git(['status', '--porcelain'])) throw new Error('Commit product changes before preparing; dirty-source releases are not permitted.');
+  const sha = git(['rev-parse', 'HEAD']);
+  const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
+  const branch = git(['branch', '--show-current']) || 'detached';
+  const artifact = join(root, '.deploy', 'releases', sha, 'out');
+  const manifestPath = join(artifact, 'release.json');
+  if (!existsSync(manifestPath)) {
+    run('npm', ['run', 'build']);
+    run('npm', ['run', 'test:seo']);
+    if (git(['status', '--porcelain'])) throw new Error('Build changed product source; commit and revalidate it first.');
+    if (existsSync(artifact)) throw new Error('An incomplete retained export exists; reconcile it before preparation.');
+    mkdirSync(dirname(artifact), { recursive: true });
+    cpSync(join(root, 'out'), artifact, { recursive: true });
+    const assetManifestPath = join(artifact, 'release-assets.json');
+    writeJson(assetManifestPath, makeAssetManifest(artifact, { sourceRevision: sha, version }));
+    writeJson(manifestPath, { sourceRevision: sha, version, stagingTag: deploymentTag('staging', version, branch, sha),
+      buildHash: treeHash(artifact), configHash: configHash(root), assetManifestSha256: sha256(readFileSync(assetManifestPath)), builtAt: new Date().toISOString() });
+  }
+  const identity = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  if (identity.sourceRevision !== sha || identity.version !== version || identity.configHash !== configHash(root) ||
+      identity.buildHash !== treeHash(artifact) || identity.assetManifestSha256 !== sha256(readFileSync(join(artifact, 'release-assets.json')))) {
+    throw new Error('Retained release artifact/source/config identity changed.');
+  }
+  return identity;
+}
+
 export async function deploy(environment, options = {}) {
   const root = options.root || process.cwd();
   const run = options.run || ((executable, args, capture) => command(root, executable, args, capture));
@@ -213,16 +247,8 @@ export async function deploy(environment, options = {}) {
   const project = await api();
   assertProviderTarget(project, target);
   if (environment === 'staging' && !existsSync(manifestPath)) {
-    run('npm', ['run', 'build']);
-    run('npm', ['run', 'test:seo']);
-    if (git(['status', '--porcelain'])) throw new Error('Build changed product source; commit and revalidate it first.');
-    mkdirSync(dirname(artifact), { recursive: true });
-    cpSync(join(root, 'out'), artifact, { recursive: true });
-    const assetManifestPath = join(artifact, 'release-assets.json');
-    writeJson(assetManifestPath, makeAssetManifest(artifact, { sourceRevision: sha, version }));
-    const assetManifestSha256 = sha256(readFileSync(assetManifestPath));
-    writeJson(manifestPath, { sourceRevision: sha, version, stagingTag, buildHash: treeHash(artifact),
-      configHash: configHash(root), assetManifestSha256, builtAt: new Date().toISOString() });
+    if (options.localRelease) throw new Error('Local release staging requires a sealed credential-free export; never build with deploy credentials.');
+    prepareStagingArtifact({ root, run });
   }
   if (!existsSync(manifestPath)) throw new Error('Retained staging artifact is missing. Restore the accepted artifact or stage and accept a new candidate.');
   const identity = JSON.parse(readFileSync(manifestPath, 'utf8'));
@@ -233,7 +259,12 @@ export async function deploy(environment, options = {}) {
     throw new Error('Retained release artifact/source/config identity changed; do not promote it.');
   }
   const receiptPath = join(root, '.deploy', `latest-${environment}.json`);
-  const publisher = options.publisher || createReleasePublisher(run);
+  const previousProduction = project.canonical_deployment?.id || null;
+  if (environment === 'production' && !previousProduction) throw new Error('A known-good production rollback target is required.');
+  const verify = options.verify || verifyRelease;
+  let localPromotion;
+  let localStaging;
+  let publisher;
   if (environment === 'production') {
     if (existsSync(join(dirname(artifact), 'production-receipt.json'))) {
       throw new Error(`Production receipt already exists. Run npm run release:production:resume -- ${sha}.`);
@@ -243,18 +274,46 @@ export async function deploy(environment, options = {}) {
     if (!remoteTag && localTag && git(['cat-file', '-t', `refs/tags/${tag}`]) !== 'tag') {
       throw new Error('The local production release tag must be annotated.');
     }
+    if (options.localRelease) {
+      // The signer anchors and nonce store belong to the independently installed
+      // protected release service, not the checkout or an agent-provided flag.
+      localPromotion = await options.localRelease.preflightPromotion({ root, artifact, identity, staged,
+        previousProductionDeploymentId: previousProduction, api, verify });
+      if (!localPromotion?.proof || typeof localPromotion.reserve !== 'function' || typeof localPromotion.recordDeployment !== 'function') {
+        throw new Error('Missing verified local provenance/reservation; never fall back to legacy verification.');
+      }
+    }
+    publisher = options.publisher || createReleasePublisher(run, options.request || fetch, localPromotion?.proof);
     publisher.preflight({ artifact, identity, tag });
+  } else if (options.localRelease) {
+    localStaging = await options.localRelease.verifyStagingCandidate({ root, artifact, identity });
+    if (typeof localStaging?.reserve !== 'function') throw new Error('Missing protected staging reservation.');
   }
-  const previousProduction = project.canonical_deployment?.id || null;
   const rollback = { capturedAt: new Date().toISOString(), project: PROJECT, previousProductionDeploymentId: previousProduction };
-  if (environment === 'production' && !previousProduction) throw new Error('A known-good production rollback target is required.');
   writeJson(join(root, '.deploy', 'rollback-before-latest.json'), rollback);
+  const deploymentListPath = `/deployments?env=${target.providerEnvironment}&per_page=20`;
+  const priorDeployments = options.localRelease ? new Set((await api(deploymentListPath)).map(item=>item.id)) : null;
+  if (localPromotion) {
+    // Revalidate active previous production after all preflight work, reserve
+    // once in the protected store BEFORE upload, and retain ambiguity on failure.
+    await assertActiveProduction(api, previousProduction);
+    await localPromotion.reserve();
+  }
+  if (localStaging) await localStaging.reserve();
+  const uploadStartedAt = Date.now();
   run('npx', ['--no-install', 'wrangler', 'pages', 'deploy', artifact,
     '--project-name', PROJECT, '--branch', target.branch, '--commit-hash', sha, '--commit-dirty=false']);
-  const deployments = await api(`/deployments?env=${target.providerEnvironment}&per_page=20`);
-  const deployed = selectDeployment(deployments.filter(item => item.id !== previousProduction), target, sha);
+  const deployments = await api(deploymentListPath);
+  let candidates = deployments.filter(item => item.id !== previousProduction);
+  if (priorDeployments) {
+    candidates = candidates.filter(item=>!priorDeployments.has(item.id) && Number.isFinite(Date.parse(item.created_on)) && Date.parse(item.created_on)>=uploadStartedAt-5_000);
+    if (candidates.filter(item=>selectDeployment([item],target,sha)).length!==1) {
+      throw new Error('Local upload has no unique new provider deployment; reconcile its protected attempt before retry.');
+    }
+  }
+  const deployed = selectDeployment(candidates, target, sha);
   if (!deployed) throw new Error('No successful deployment matches the exact source and target; no success tag created.');
-  const verify = options.verify || verifyRelease;
+  if (options.localRelease) previewOrigin({deploymentId:deployed.id,url:deployed.url});
   const checks = await verify(deployed.url, identity);
   if (environment === 'production') {
     await assertActiveProduction(api, deployed.id);
@@ -265,6 +324,16 @@ export async function deploy(environment, options = {}) {
     branch: target.branch, deploymentId: deployed.id, url: deployed.url, deployedAt: deployed.created_on,
     tag, verified: true, checks, previousProductionDeploymentId: previousProduction };
   if (environment === 'production') {
+    if (localPromotion) {
+      receipt.localProvenance = localPromotion.proof.digest;
+      // Before clearing the global pending marker, durably persist the exact
+      // verified provider result. A crash before ledger completion remains
+      // fail-closed; after completion resume can publish without another upload.
+      const pending={...receipt,publication:{status:'pending'}};
+      writeJson(join(dirname(artifact),'production-receipt.json'),pending,true);
+      writeJson(join(root,'.deploy/latest-production.json'),pending,true);
+      await localPromotion.recordDeployment(receipt.deploymentId);
+    }
     return publishProduction({ root, artifact, receipt, publisher, api });
   }
   writeJson(receiptPath, receipt);
@@ -297,8 +366,8 @@ async function assertActiveProduction(api, id) {
 async function publishProduction({ root, artifact, receipt, publisher, api }) {
   const save = publication => {
     const result = { ...receipt, publication };
-    writeJson(join(dirname(artifact), 'production-receipt.json'), result);
-    writeJson(join(root, '.deploy/latest-production.json'), result);
+    writeJson(join(dirname(artifact), 'production-receipt.json'), result, Boolean(receipt.localProvenance));
+    writeJson(join(root, '.deploy/latest-production.json'), result, Boolean(receipt.localProvenance));
     return result;
   };
   if (receipt.publication?.status !== 'published') save({ status: 'pending' });
@@ -330,7 +399,13 @@ export async function resumeProduction(sha, options = {}) {
   await verify(previewOrigin(receipt), receipt);
   await verify(PRODUCTION_ORIGIN, receipt);
   const run = options.run || ((executable, args, capture) => command(root, executable, args, capture));
-  const publisher = options.publisher || createReleasePublisher(run);
+  let proof;
+  if (receipt.localProvenance || options.localRelease) {
+    if (!receipt.localProvenance || !options.localRelease) throw new Error('Local production receipt requires the protected service; no legacy fallback.');
+    proof = await options.localRelease.preflightResume({ root, artifact, receipt, api, verify });
+    if (!proof || proof.digest !== receipt.localProvenance) throw new Error('Local resume provenance differs from the verified production receipt.');
+  }
+  const publisher = options.publisher || createReleasePublisher(run, options.request || fetch, proof);
   publisher.preflight({ artifact, identity: receipt, tag: receipt.tag });
   return publishProduction({ root, artifact, receipt, publisher, api });
 }
@@ -358,7 +433,9 @@ async function publishStaging(candidateDirectory) {
 
 async function main() {
   const [mode, origin] = process.argv.slice(2);
-  if (mode === 'verify-staging') {
+  if (mode === 'prepare-staging') {
+    process.stdout.write(`${JSON.stringify(prepareStagingArtifact(), null, 2)}\n`);
+  } else if (mode === 'verify-staging') {
     const receipt = JSON.parse(readFileSync('.deploy/latest-staging.json', 'utf8'));
     targetFor(receipt.environment, receipt.project);
     if (receipt.environment !== 'staging') throw new Error('Expected a staging receipt.');

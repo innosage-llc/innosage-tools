@@ -32,8 +32,8 @@ Tools routes exclude product analytics and session replay. Cloudflare processes 
 Install the dependencies and start the Next.js development server:
 
 ```bash
-npm install
-npm run dev
+npm ci
+npm run dev # ordinary development needs no Infisical login
 ```
 
 Open [http://localhost:3000](http://localhost:3000) in a supported browser.
@@ -58,6 +58,8 @@ npm run deploy:verify:staging
 # Only after accepting that exact staging candidate and approving production:
 npm run deploy:production
 ```
+
+The [local-only release service](docs/runbooks/tools-deployment.md#local-only-release-service-recommended-activation-pending) is the recommended agent-native route after separately approved activation. The commands above are the existing legacy operator path.
 
 The staging command prints its immutable Pages URL. Open its `/tools/recorder`
 path; no custom staging domain is needed. Merge-to-main does not publish
