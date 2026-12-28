@@ -4,8 +4,7 @@ The approved Windows V0.2 model remains Real-ESRGAN x4plus. This release does no
 publish pretrained tensors, converted ONNX weights, or a model proxy. At the
 user's explicit Prepare model action, a separate worker downloads the exact
 67,040,989-byte PTH from AMD's documented mirror of the original v0.1.0 asset,
-pinned to repository revision
-`bda69abcaf525425b371622349e975245ae090c2`. AMD documents the specific archived
+on ModelScope, pinned to `2addd562faa69c3b152882f5337ae6c5e2f0fb75`; on transport failure only, use the identical AMD checkpoint on Hugging Face pinned to `bda69abcaf525425b371622349e975245ae090c2`. The ModelScope repository listing reports the exact original file SHA and size. Both direct browser download paths from Mac Studio reconstructed the identical accepted ONNX. The ModelScope binary resolve route (not its API repository endpoint, which fails CORS) resolves to its China CDN. AMD documents the specific archived
 checkpoint as unchanged and supplies the original author's BSD-3-Clause notice.
 The original release is at https://github.com/xinntao/Real-ESRGAN/releases/tag/v0.1.0;
 the mirror/model-level notice is at
@@ -14,8 +13,7 @@ The author has not separately answered the converted-weight redistribution
 question in https://github.com/xinntao/Real-ESRGAN/issues/1025. We do not infer a
 separate grant for ourselves to redistribute/rehost trained weights.
 
-The direct publisher-model download is two CORS GETs (Hugging Face and its
-download CDN, no credentials or referrer). These services process ordinary
+A successful direct publisher-model download uses two CORS GETs (ModelScope or Hugging Face and its download CDN, no credentials or referrer). A stalled transfer or transport failure can try the other explicitly disclosed exact source, but an oversized download or checksum mismatch fails closed. These services process ordinary
 connection metadata. Photo selection, pixels, EXIF, filenames and results are
 never passed into the model acquisition worker. The application document and
 restoration worker retain same-origin-only connection policies; the only
@@ -25,7 +23,7 @@ scripts, session replay, cloud inference or automatic model download are used.
 
 The originally published GitHub release asset does not provide the browser CORS
 redirect chain needed for direct JS download. An explicit link to the original
-publisher and local PTH import is available if the direct mirror is unreachable.
+publisher and local PTH import is available if the direct mirrors are unreachable.
 The pinned local ONNX from the earlier review remains supported. No user is
 required to install Python, select trained weights manually on the ordinary
 path, or join a service. Reachability of third-party download hosts depends on

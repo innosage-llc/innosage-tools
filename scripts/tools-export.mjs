@@ -85,7 +85,7 @@ export function applyExportPolicy(directory) {
     headers.push(`${prefix}/sidesend-link/bridge-sw.js\n  Content-Type: text/javascript; charset=utf-8\n  Cache-Control: no-cache\n  X-Content-Type-Options: nosniff`);
   }
   for (const prefix of ['', '/tools']) {
-    headers.push(`${prefix}/model-setup/photo-restore.mjs\n  Content-Security-Policy: default-src 'none'; script-src 'self'; connect-src 'self' https://huggingface.co/amd/realesrgan-x4plus/resolve/bda69abcaf525425b371622349e975245ae090c2/RealESRGAN_x4plus.pth https://*.cdn.hf.co; worker-src 'none'; base-uri 'none'\n  Referrer-Policy: no-referrer\n  X-Content-Type-Options: nosniff`);
+    headers.push(`${prefix}/model-setup/photo-restore.mjs\n  Content-Security-Policy: default-src 'none'; script-src 'self'; connect-src 'self' https://modelscope.cn/models/amd/realesrgan-x4plus/resolve/2addd562faa69c3b152882f5337ae6c5e2f0fb75/RealESRGAN_x4plus.pth https://cdn-lfs-cn-1.modelscope.cn https://huggingface.co/amd/realesrgan-x4plus/resolve/bda69abcaf525425b371622349e975245ae090c2/RealESRGAN_x4plus.pth https://*.cdn.hf.co; worker-src 'none'; base-uri 'none'\n  Referrer-Policy: no-referrer\n  X-Content-Type-Options: nosniff`);
   }
   if (headers.length > 100) throw new Error('Too many Pages header rules');
   writeFileSync(join(directory, '_headers'), `${headers.join('\n\n')}\n`);

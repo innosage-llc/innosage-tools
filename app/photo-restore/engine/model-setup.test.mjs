@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {gunzipSync} from 'node:zlib';
-import {MODEL,sha256,verify,boundedRead,pasteWeights} from '../../../public/model-setup/photo-restore.mjs';
+import {MODEL,ModelIntegrityError,sha256,verify,boundedRead,pasteWeights} from '../../../public/model-setup/photo-restore.mjs';
 import {photoRestoreAssets} from '../../../scripts/tools-export.mjs';
 const folder=new URL('../../../public/photo-restore-engine/',import.meta.url);
 const zipped=await readFile(new URL('model-graph.gz',folder));
@@ -66,7 +66,7 @@ test('bounded acquisition rejects truncation/oversize and checksum mismatch',asy
   const chunk=b=>new Blob([Uint8Array.from(b)]).stream();
   assert.deepEqual(await boundedRead(chunk([1,2,3]),3),Uint8Array.from([1,2,3]));
   await assert.rejects(boundedRead(chunk([1,2]),3),/incomplete/);
-  await assert.rejects(boundedRead(chunk([1,2,3,4]),3),/exceeds/);
+  await assert.rejects(boundedRead(chunk([1,2,3,4]),3),ModelIntegrityError);
   await assert.rejects(verify(new Uint8Array(2),3,'x'),/size/);
   await assert.rejects(verify(new Uint8Array(3),3,'x'),/checksum/);
 });

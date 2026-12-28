@@ -327,13 +327,13 @@ export function PhotoRestoreWorkspace(props: WorkspaceProps) {
         </fieldset>
         {showModelControl && <div className={styles.modelControl}>
           <button type="button" className={styles.primary} disabled={importing} onClick={() => props.onLoadModel?.()}>{t('准备模型（免费）','Prepare model (free)')}</button>
-          <p>{t('首次点击从 AMD 的 Hugging Face 模型库下载约 67 MB，校验后尝试本机缓存。下载服务仅收到常规连接信息（如 IP），不会收到照片、文件名；不需要账号。浏览器可能清理模型缓存。','First click downloads ~67 MB from AMD’s Hugging Face model repository, verifies it and caches locally when storage is available. Download hosts receive normal connection data (such as IP), not photos or filenames. No account required. Browser cache may be cleared.')}</p>
+          <p>{t('首次点击从 AMD 的魔搭模型库下载约 67 MB（网络失败时尝试同一模型的 Hugging Face 来源），校验并本机缓存。下载方仅收到常规连接信息（如 IP），不会收到照片、文件名；不需账号。缓存可能被浏览器清理。','First click downloads ~67 MB from AMD’s ModelScope repository (Hugging Face mirror on network failure), verifies it and caches locally if possible. Download hosts receive normal connection data (such as IP), not photos or filenames. No account required. Browser cache may be cleared.')}</p>
           <details><summary>{t('下载失败？手动导入模型','Download failed? Import model manually')}</summary>
-            <p><a href="https://github.com/xinntao/Real-ESRGAN/releases/download/v0.1.0/RealESRGAN_x4plus.pth" target="_blank" rel="noopener noreferrer">{t('下载原作者的 PTH','Download original PTH')}</a></p>
+            <p><a href="https://modelscope.cn/models/amd/realesrgan-x4plus/resolve/2addd562faa69c3b152882f5337ae6c5e2f0fb75/RealESRGAN_x4plus.pth" target="_blank" rel="noopener noreferrer">{t('魔搭下载 PTH','Download PTH from ModelScope')}</a> · <a href="https://github.com/xinntao/Real-ESRGAN/releases/download/v0.1.0/RealESRGAN_x4plus.pth" target="_blank" rel="noopener noreferrer">{t('下载原作者的 PTH','Download original PTH')}</a></p>
             <input ref={modelFile} type="file" accept=".onnx,.pth" hidden onChange={event => {const file = event.currentTarget.files?.[0]; if (file) props.onLoadModel?.(file);event.currentTarget.value = '';}}/>
             <button type="button" disabled={importing} onClick={() => modelFile.current?.click()}>{t('导入已下载模型','Import downloaded model')}</button>
           </details>
-          <p><a href="https://huggingface.co/amd/realesrgan-x4plus/blob/bda69abcaf525425b371622349e975245ae090c2/README.md" target="_blank" rel="noopener noreferrer">{t('模型来源与许可（Real-ESRGAN）','Model provenance & license (Real-ESRGAN)')}</a></p>
+          <p><a href="https://modelscope.cn/models/amd/realesrgan-x4plus" target="_blank" rel="noopener noreferrer">{t('魔搭模型来源','ModelScope source')}</a> · <a href="https://huggingface.co/amd/realesrgan-x4plus/blob/bda69abcaf525425b371622349e975245ae090c2/README.md" target="_blank" rel="noopener noreferrer">{t('模型来源与许可（Real-ESRGAN）','Model provenance & license (Real-ESRGAN)')}</a></p>
         </div>}
         <div className={styles.operations}>
           <div className={styles.progressLabel}><span>{t('处理进度','Progress')}</span><span>{Math.round(clamp(props.progress, 0, 100))}%</span></div>

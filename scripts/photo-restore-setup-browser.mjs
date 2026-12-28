@@ -33,15 +33,15 @@ const origin=supplied||'http://127.0.0.1:'+server.address().port;
 const browser=await chromium.launch({channel:process.env.PHOTO_RESTORE_BROWSER||'chrome',headless:process.platform!=='win32',args:['--disable-background-networking','--no-first-run']});
 const report={browser:browser.version(),origin,checks:{},requests:[],errors:[],metrics:{}};
 const cdp=await browser.newBrowserCDPSession();report.renderer=(await cdp.send('SystemInfo.getInfo')).gpu.auxAttributes?.glRenderer;
-let phase='initial',denyModel=false,delayModel=false;
+let phase='initial',denyModel=false,denyPrimary=false,delayModel=false,badPrimary='';
 function permitted(request){
   const u=new URL(request.url());
   const read=['GET','HEAD'].includes(request.method())&&!request.postData()&&![u.href,...Object.values(request.headers())].some(v=>/synthetic-private-canary-photo/i.test(v));
   if(u.origin===origin)return read&&(!u.search||(/^\/tools\/(?:icon[12]|apple-icon)\.png$/.test(u.pathname)&&[...u.searchParams.keys()].every(k=>/^(?:icon[12]|apple-icon)\.[a-z0-9]+\.png$/.test(k))))&&(/^\/tools\/photo-restore\/?$/.test(u.pathname)||/^\/tools\/_next\/static\//.test(u.pathname)||/^\/tools\/photo-restore-engine\//.test(u.pathname)||u.pathname==='/tools/model-setup/photo-restore.mjs'||/^\/tools\/(?:favicon.ico|apple-icon.png|icon[12].png)$/.test(u.pathname));
   if(!read||request.headers()['referer']||phase!=='setup')return false;
-  if(request.url()===MODEL.source)return true;
+  if([MODEL.source,MODEL.fallbackSource].includes(request.url()))return true;
   let p=request.redirectedFrom();while(p?.redirectedFrom())p=p.redirectedFrom();
-  return u.protocol==='https:'&&u.hostname.endsWith('.cdn.hf.co')&&p?.url()===MODEL.source;
+  return u.protocol==='https:'&&(u.hostname==='cdn-lfs-cn-1.modelscope.cn'&&p?.url()===MODEL.source||u.hostname.endsWith('.cdn.hf.co')&&p?.url()===MODEL.fallbackSource);
 }
 let context;
 async function start(){
@@ -49,13 +49,14 @@ async function start(){
   context.on('requestfailed',r=>console.log('request failed',new URL(r.url()).hostname,r.failure()?.errorText));
   context.on('request',r=>{
     const u=new URL(r.url());const allowed=permitted(r);
-    report.requests.push({phase,host:u.host,path:u.origin===origin?u.pathname:r.url()===MODEL.source?u.pathname:'[redacted signed CDN path]',method:r.method(),body:!!r.postData(),referrer:!!r.headers()['referer'],allowed});
+    report.requests.push({phase,host:u.host,path:u.origin===origin?u.pathname:[MODEL.source,MODEL.fallbackSource].includes(r.url())?u.pathname:'[redacted signed CDN path]',method:r.method(),body:!!r.postData(),referrer:!!r.headers()['referer'],allowed});
   });
   await context.route('**/*',async route=>{
     const r=route.request();
     if(!permitted(r))return route.abort();
     if(r.url()===MODEL.source&&delayModel){await new Promise(r=>setTimeout(r,5000));}
-    if(r.url()===MODEL.source&&denyModel)return route.abort();
+    if([MODEL.source,MODEL.fallbackSource].includes(r.url())&&denyModel||r.url()===MODEL.source&&denyPrimary)return route.abort();
+    if(r.url()===MODEL.source&&badPrimary)return route.fulfill({status:200,contentType:'application/octet-stream',headers:{'access-control-allow-origin':'*'},body:Buffer.alloc(MODEL.checkpointSize+(badPrimary==='oversize'?1:0))});
     try{await route.continue();}catch{/* cancelled request */}
   });
   const page=await context.newPage();page.setDefaultTimeout(90000);
@@ -76,12 +77,12 @@ const cacheInfo=p=>p.evaluate(async data=>{
     return{size:file.size,sha};
   }catch{return null;}
 },MODEL.onnxSha);
-async function restore(page){
+async function restore(page,large=false){
   phase='photo';
-  const png=new pngjs.PNG({width:128,height:96});
+  const png=new pngjs.PNG({width:large?1920:128,height:large?1440:96});
   for(let i=0;i<png.data.length;i+=4){png.data[i]=i%249;png.data[i+1]=(i*3)%243;png.data[i+2]=(i*7)%231;png.data[i+3]=255;}
   const bytes=pngjs.PNG.sync.write(png);
-  await page.getByRole('button',{name:'2×',exact:true}).click();
+  await page.getByRole('button',{name:large?'4K':'2×',exact:true}).click();
   await page.getByLabel('Add photos',{exact:true}).setInputFiles({name:'synthetic-private-canary-photo.png',mimeType:'image/png',buffer:bytes});
   await page.getByRole('button',{name:'Enhance selected photo',exact:true}).click();
   const save=page.getByRole('button',{name:'Save restored photo',exact:true});
@@ -89,7 +90,7 @@ async function restore(page){
   const [download]=await Promise.all([page.waitForEvent('download'),save.click()]);
   const image=new Uint8Array(await readFile(await download.path()));
   const dimensions=await page.evaluate(async b=>{const i=await createImageBitmap(new Blob([Uint8Array.from(b)],{type:'image/jpeg'}));const out=[i.width,i.height];i.close();return out;},Array.from(image));
-  assert.deepEqual(dimensions,[256,192]);
+  assert.deepEqual(dimensions,large?[3840,2880]:[256,192]);
   return {dimensions,bytes:image.length,sha:createHash('sha256').update(image).digest('hex')};
 }
 try{
@@ -103,10 +104,12 @@ try{
   phase='setup';const startMs=Date.now();await prepare(page).click();await prepare(second).click();const observer=setInterval(async()=>{try{console.log('setup status',await page.getByRole('status').textContent());}catch{}},5000);try{await ready(page);}finally{clearInterval(observer);}
   report.metrics.coldMs=Date.now()-startMs;await ready(second);await second.close();report.checks.concurrentTabsShareSingleDownload=true;report.checks.coldCache=await cacheInfo(page);
   assert.deepEqual(report.checks.coldCache,{size:MODEL.onnxSize,sha:MODEL.onnxSha});
-  assert.equal(report.requests.filter(r=>r.host==='huggingface.co').length,1);
-  assert.equal(report.requests.filter(r=>r.host.endsWith('.cdn.hf.co')).length,1);
+  assert.equal(report.requests.filter(r=>r.host==='modelscope.cn').length,1);
+  assert.equal(report.requests.filter(r=>r.host==='cdn-lfs-cn-1.modelscope.cn').length,1);
+  assert.equal(report.requests.filter(r=>r.host==='huggingface.co').length,0);
   await page.screenshot({path:join(out,'setup-ready.png')});
   report.metrics.coldRestoration=await restore(page);
+  if(process.env.PHOTO_RESTORE_SETUP_LARGE==='1'){await page.getByRole('button',{name:'Clear',exact:true}).click();const largeStart=Date.now();report.metrics.cold4K={...await restore(page,true),elapsedMs:Date.now()-largeStart};await page.screenshot({path:join(out,'setup-4k-ready.png')});}
   // Reloading is explicit; no second download when user prepares a cached model.
   phase='reload';await page.reload();await page.getByRole('button',{name:'切换为英文'}).click();
   const extBefore=report.requests.filter(r=>r.host!==new URL(origin).host).length;
@@ -118,8 +121,34 @@ try{
   report.checks.warmReuse=true;
   await context.setOffline(false);
   await context.close();
+  // Fresh profile: simulated primary transport failure, actual second source.
+  denyModel=false;denyPrimary=true;
+  phase='initial';page=await start();phase='setup';
+  const startFallback=Date.now();await prepare(page).click();await ready(page);
+  report.metrics.hfFallbackMs=Date.now()-startFallback;
+  assert.deepEqual(await cacheInfo(page),{size:MODEL.onnxSize,sha:MODEL.onnxSha});
+  assert.ok(report.requests.some(r=>r.host==='huggingface.co'));
+  assert.ok(report.requests.some(r=>r.host.endsWith('.cdn.hf.co')));
+  report.metrics.hfRestoration=await restore(page);
+  assert.equal(report.metrics.hfRestoration.sha,report.metrics.coldRestoration.sha);
+  report.checks.samePinnedFallback=true;await context.close();denyPrimary=false;
+
+  // Exact-size corrupt response must fail closed, never retry a second source.
+  phase='initial';page=await start();phase='setup';badPrimary='checksum';
+  const hfBefore=report.requests.filter(r=>r.host==='huggingface.co').length;
+  await prepare(page).click();await page.getByRole('status').filter({hasText:'Model checksum mismatch'}).waitFor();
+  assert.equal(report.requests.filter(r=>r.host==='huggingface.co').length,hfBefore);
+  assert.equal(await cacheInfo(page),null);report.checks.checksumFailureNoFallback=true;
+  await context.close();badPrimary='';
+  phase='initial';page=await start();phase='setup';badPrimary='oversize';
+  const hfBeforeOversize=report.requests.filter(r=>r.host==='huggingface.co').length;
+  await prepare(page).click();await page.getByRole('status').filter({hasText:'Model response exceeds the verified size'}).waitFor();
+  assert.equal(report.requests.filter(r=>r.host==='huggingface.co').length,hfBeforeOversize);
+  assert.equal(await cacheInfo(page),null);report.checks.oversizeNoFallback=true;
+  await context.close();badPrimary='';
+
   // Fresh browser profile: interruption, unavailable network and manual fallback.
-  phase='initial';page=await start();phase='setup';delayModel=true;
+  phase='initial';page=await start();phase='setup';delayModel=true;denyModel=true;
   const started=new Promise(resolve=>{const listener=r=>{if(r.url()===MODEL.source){context.off('request',listener);resolve();}};context.on('request',listener);});
   await prepare(page).click();await Promise.race([started,new Promise((_,reject)=>setTimeout(()=>reject(Error('No download request')),15000))]);await page.getByRole('button',{name:'Stop',exact:true}).click();
   await page.getByRole('status').filter({hasText:'Model setup stopped'}).waitFor();

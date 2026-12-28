@@ -1,4 +1,4 @@
-export type SetupProgress = {phase:'checking'|'download'|'verify'|'cache';fraction:number};
+export type SetupProgress = {phase:'checking'|'download'|'verify'|'cache';fraction:number;source?:'modelscope'|'huggingface'};
 export type SetupResult = {blob:Blob;persisted:boolean;source:'cache'|'file'|'download'};
 // Separate, tightly scoped worker. No photo, name or selection is transferred.
 export class ModelSetupClient {

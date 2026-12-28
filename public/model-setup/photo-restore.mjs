@@ -3,7 +3,8 @@
 // release. The original checkpoint is verified before interpreting any byte.
 // The graph has zeroed initializers; there is no pickle or general ZIP parser.
 export const MODEL = Object.freeze({
-  source:'https://huggingface.co/amd/realesrgan-x4plus/resolve/bda69abcaf525425b371622349e975245ae090c2/RealESRGAN_x4plus.pth',
+  source:'https://modelscope.cn/models/amd/realesrgan-x4plus/resolve/2addd562faa69c3b152882f5337ae6c5e2f0fb75/RealESRGAN_x4plus.pth',
+  fallbackSource:'https://huggingface.co/amd/realesrgan-x4plus/resolve/bda69abcaf525425b371622349e975245ae090c2/RealESRGAN_x4plus.pth',
   checkpointSize:67040989,checkpointSha:'4fa0d38905f75ac06eb49a7951b426670021be3018265fd191d2125df9d682f1',
   onnxSize:67052869,onnxSha:'da7e34e305aea7aa4bb80f0c211844b6f0c2963f316d28b4bd3c30570cb00063',
   frameSize:103024,frameSha:'9e5f0fc95cc69cd828308794965297103514d29e0412fe985f236fe98360833f',
@@ -14,6 +15,7 @@ const cacheName='photo-restore-models';
 const cacheFile='x4plus-'+MODEL.onnxSha+'.onnx';
 const lockName='photo-restore-model-'+MODEL.onnxSha;
 const offlineAssets='/tools/photo-restore-engine/';
+export class ModelIntegrityError extends Error {}
 export const sha256=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),v=>v.toString(16).padStart(2,'0')).join('');
 export async function verify(bytes,size,digest){
   if(bytes.byteLength!==size)throw Error('Incorrect local model size; choose the original checkpoint or verified ONNX.');
@@ -26,7 +28,7 @@ export async function boundedRead(stream,size,report=()=>{}){
     while(true){
       const {done,value}=await reader.read();
       if(done)break;
-      if(offset+value.byteLength>size)throw Error('Model response exceeds the verified size.');
+      if(offset+value.byteLength>size)throw new ModelIntegrityError('Model response exceeds the verified size.');
       result.set(value,offset);offset+=value.byteLength;report(offset/size);
     }
     if(offset!==size)throw Error('Model download incomplete. Retry or import the official checkpoint.');
@@ -34,9 +36,18 @@ export async function boundedRead(stream,size,report=()=>{}){
   }finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
 }
 async function fetchBytes(url,size,report){
-  const response=await fetch(url,{credentials:'omit',referrerPolicy:'no-referrer',mode:'cors',cache:'no-store'});
-  if(!response.ok)throw Error('Model download unavailable. Retry or import the original checkpoint.');
-  return boundedRead(response.body,size,report);
+  // A stalled connection can try the other pinned source. Slow but active
+  // transfers keep progressing; there is no total transfer-duration cutoff.
+  const controller=new AbortController();let idle;
+  const refresh=()=>{clearTimeout(idle);idle=setTimeout(()=>controller.abort(),30000);};
+  refresh();
+  try{
+    const response=await fetch(url,{credentials:'omit',referrerPolicy:'no-referrer',mode:'cors',cache:'no-store',signal:controller.signal});
+    if(!response.ok)throw Error('Model download unavailable. Retry or import the original checkpoint.');
+    if(Number(response.headers.get('content-length'))>size){await response.body?.cancel().catch(()=>{});throw new ModelIntegrityError('Model response exceeds the verified size.');}
+    refresh();
+    return await boundedRead(response.body,size,fraction=>{refresh();report?.(fraction);});
+  }finally{clearTimeout(idle);}
 }
 export function pasteWeights(checkpoint,frame,rows){
   // Both the frame and recipe are checksum-pinned before calling this function.
@@ -115,10 +126,17 @@ async function prepare(file,progress){
         progress('verify',0);blob=await fromCheckpoint(new Uint8Array(await file.arrayBuffer()),progress);
       }else throw Error('Incorrect local model size; choose the original checkpoint or verified ONNX.');
     }else{
-      progress('download',0);
+      progress('download',0,'modelscope');
       let checkpoint;
-      try{checkpoint=await fetchBytes(MODEL.source,MODEL.checkpointSize,v=>progress('download',v));}
-      catch{throw Error('Model download unavailable or incomplete. Retry or import the original checkpoint.');}
+      try{checkpoint=await fetchBytes(MODEL.source,MODEL.checkpointSize,v=>progress('download',v,'modelscope'));}
+      catch(error){
+        if(error instanceof ModelIntegrityError)throw error;
+        // Both URLs are the exact same AMD-published checkpoint. Only a
+        // transport failure permits fallback; an integrity failure does not.
+        progress('download',0,'huggingface');
+        try{checkpoint=await fetchBytes(MODEL.fallbackSource,MODEL.checkpointSize,v=>progress('download',v,'huggingface'));}
+        catch(error){if(error instanceof ModelIntegrityError)throw error;throw Error('Model download unavailable or incomplete. Retry or import the original checkpoint.');}
+      }
       progress('verify',0);
       blob=await fromCheckpoint(checkpoint,progress);
     }
@@ -135,7 +153,7 @@ if(typeof WorkerGlobalScope!=='undefined'&&self instanceof WorkerGlobalScope){
   self.onmessage=async({data})=>{
     if(data?.command!=='prepare')return;
     try{
-      const value=await prepare(data.file,(phase,fraction)=>self.postMessage({progress:{phase,fraction}}));
+      const value=await prepare(data.file,(phase,fraction,source)=>self.postMessage({progress:{phase,fraction,source}}));
       // Return a blob snapshot, not a mutable file handle; worker is disposed
       // before the image-processing worker ever sees a photo.
       self.postMessage({value});

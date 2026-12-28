@@ -154,7 +154,7 @@ export default function PhotoRestore(){
         const prepared=await setup.prepare(file,(p:SetupProgress)=>{
           const v=p.phase==='checking'?0:p.phase==='download'?Math.round(65*p.fraction):p.phase==='verify'?Math.round(65+15*p.fraction):Math.round(80+5*p.fraction);
           setProgress(v);
-          if(p.phase==='download')setStatus(tr(`正在下载模型 ${Math.round(p.fraction*100)}%（约 67 MB）`,`Downloading model ${Math.round(p.fraction*100)}% (~67 MB)`));
+          if(p.phase==='download'){const source=p.source==='huggingface'?'Hugging Face':tr('魔搭','ModelScope');setStatus(tr(`正在从 ${source} 下载模型 ${Math.round(p.fraction*100)}%（约 67 MB）`,`Downloading model ${Math.round(p.fraction*100)}% from ${source} (~67 MB)`));}
           else if(p.phase==='verify')setStatus(tr('正在校验并准备模型…','Verifying and preparing model…'));
           else if(p.phase==='cache')setStatus(tr('正在读取或保存本地模型缓存…','Reading or saving local model cache…'));
         });
@@ -169,7 +169,7 @@ export default function PhotoRestore(){
       setLoadedModel(false);
       setModelStatus(tr('模型未就绪 · 重试','Model not ready · retry'));
       const reason=message(e);
-      const localized=reason.includes('Hardware WebGPU')?'此设备不支持硬件 WebGPU。请使用兼容的电脑 Chrome 或 Edge。':reason.includes('Incorrect local model size')?'模型文件大小不正确。请选择官方 PTH 或校验通过的 ONNX。':reason.includes('checksum mismatch')?'模型校验失败。请重新下载官方文件。':reason.includes('download unavailable')||reason.includes('download incomplete')?'模型下载未完成。请重试，或下载官方 PTH 后导入。':reason;
+      const localized=reason.includes('Hardware WebGPU')?'此设备不支持硬件 WebGPU。请使用兼容的电脑 Chrome 或 Edge。':reason.includes('Incorrect local model size')?'模型文件大小不正确。请选择官方 PTH 或校验通过的 ONNX。':reason.includes('checksum mismatch')||reason.includes('exceeds the verified size')?'模型校验失败。请重新下载官方文件。':reason.includes('download unavailable')||reason.includes('download incomplete')?'模型下载未完成。请重试，或下载官方 PTH 后导入。':reason;
       setStatus(stopped.current||isCancelled(e)?tr('模型准备已停止，可重试','Model setup stopped; retry when ready'):tr(localized,reason));
     }finally{locked.current=false;setBusy(false);setProgress(0);}
   }

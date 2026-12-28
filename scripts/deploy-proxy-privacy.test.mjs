@@ -11,7 +11,7 @@ const noncePattern = /'nonce-([a-f0-9]{32})'/;
 test('only add a fresh bot detection nonce to canonical Tools HTML with a hash policy', async t => {
   const script = await readFile(new URL('../proxy-worker.js', import.meta.url), 'utf8');
   const requests = [];
-  const setupPolicy = "default-src 'none'; script-src 'self'; connect-src 'self' https://huggingface.co/amd/realesrgan-x4plus/resolve/bda69abcaf525425b371622349e975245ae090c2/RealESRGAN_x4plus.pth https://*.cdn.hf.co; worker-src 'none'; base-uri 'none'";
+  const setupPolicy = "default-src 'none'; script-src 'self'; connect-src 'self' https://modelscope.cn/models/amd/realesrgan-x4plus/resolve/2addd562faa69c3b152882f5337ae6c5e2f0fb75/RealESRGAN_x4plus.pth https://cdn-lfs-cn-1.modelscope.cn https://huggingface.co/amd/realesrgan-x4plus/resolve/bda69abcaf525425b371622349e975245ae090c2/RealESRGAN_x4plus.pth https://*.cdn.hf.co; worker-src 'none'; base-uri 'none'";
   const worker = new Miniflare(convertV4MiniflareOptions({
     modules: true,
     script,
