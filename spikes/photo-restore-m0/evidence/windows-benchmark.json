@@ -1,0 +1,422 @@
+{
+  "browser": "159.0.4402.78",
+  "platform": "win32",
+  "renderer": "ANGLE (NVIDIA, NVIDIA GeForce GTX 1080 (0x00001B80) Direct3D11 vs_5_0 ps_5_0, D3D11-32.0.15.6094)",
+  "requests": [
+    {
+      "phase": "page startup",
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/",
+      "allowed": true
+    },
+    {
+      "phase": "page startup",
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/main.mjs",
+      "allowed": true
+    },
+    {
+      "phase": "page startup",
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/worker.mjs",
+      "allowed": true
+    },
+    {
+      "phase": "page startup",
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/node_modules/onnxruntime-web/dist/ort.webgpu.min.mjs",
+      "allowed": true
+    },
+    {
+      "phase": "page startup",
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/finish.mjs",
+      "allowed": true
+    },
+    {
+      "phase": "cold",
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/x4plus.onnx",
+      "allowed": true
+    },
+    {
+      "phase": "cold",
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.asyncify.mjs",
+      "allowed": true
+    },
+    {
+      "phase": "cold",
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.asyncify.wasm",
+      "allowed": true
+    },
+    {
+      "phase": "unavailable-model",
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/",
+      "allowed": true
+    },
+    {
+      "phase": "unavailable-model",
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/main.mjs",
+      "allowed": true
+    },
+    {
+      "phase": "unavailable-model",
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/worker.mjs",
+      "allowed": true
+    },
+    {
+      "phase": "unavailable-model",
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/node_modules/onnxruntime-web/dist/ort.webgpu.min.mjs",
+      "allowed": true
+    },
+    {
+      "phase": "unavailable-model",
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/finish.mjs",
+      "allowed": true
+    },
+    {
+      "phase": "unavailable-model",
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/x4plus.onnx",
+      "allowed": true
+    },
+    {
+      "phase": "recover-model",
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/x4plus.onnx",
+      "allowed": true
+    },
+    {
+      "phase": "recover-model",
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.asyncify.mjs",
+      "allowed": true
+    },
+    {
+      "phase": "recover-model",
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.asyncify.wasm",
+      "allowed": true
+    },
+    {
+      "phase": "offline",
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/",
+      "allowed": true
+    },
+    {
+      "phase": "offline-recovered",
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/",
+      "allowed": true
+    },
+    {
+      "phase": "offline-recovered",
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/main.mjs",
+      "allowed": true
+    }
+  ],
+  "violations": [],
+  "failedRequests": [
+    {
+      "phase": "offline",
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/",
+      "failure": "net::ERR_INTERNET_DISCONNECTED"
+    }
+  ],
+  "tests": [
+    {
+      "file": "01-portrait.png",
+      "w": 96,
+      "h": 64,
+      "ow": 192,
+      "oh": 128,
+      "tiles": 1,
+      "location": "gpu-buffer",
+      "inferenceMs": 814.6999999284744,
+      "inferenceTotalMs": 822.2999999523163,
+      "totalMs": 1020.8999999761581,
+      "finalResults": [
+        {
+          "plus": true,
+          "finishMs": 17.90000009536743,
+          "exportMs": 6,
+          "bytes": 40718
+        },
+        {
+          "plus": false,
+          "finishMs": 9.5,
+          "exportMs": 3.5999999046325684,
+          "bytes": 33034
+        }
+      ],
+      "kernelCount": 0,
+      "gpuTypes": [],
+      "heartbeat": {
+        "maxGap": 21.899999976158142,
+        "ticks": 52
+      }
+    },
+    {
+      "file": "02-texture.png",
+      "w": 96,
+      "h": 64,
+      "ow": 192,
+      "oh": 128,
+      "tiles": 1,
+      "location": "gpu-buffer",
+      "inferenceMs": 261.89999997615814,
+      "inferenceTotalMs": 266.8000000715256,
+      "totalMs": 293,
+      "finalResults": [
+        {
+          "plus": true,
+          "finishMs": 5.299999952316284,
+          "exportMs": 4,
+          "bytes": 67133
+        },
+        {
+          "plus": false,
+          "finishMs": 5.100000023841858,
+          "exportMs": 4,
+          "bytes": 62616
+        }
+      ],
+      "kernelCount": 0,
+      "gpuTypes": [],
+      "heartbeat": {
+        "maxGap": 21,
+        "ticks": 14
+      }
+    },
+    {
+      "file": "03-small-text.png",
+      "w": 96,
+      "h": 64,
+      "ow": 192,
+      "oh": 128,
+      "tiles": 1,
+      "location": "gpu-buffer",
+      "inferenceMs": 257.39999997615814,
+      "inferenceTotalMs": 260.7999999523163,
+      "totalMs": 286.6999999284744,
+      "finalResults": [
+        {
+          "plus": true,
+          "finishMs": 4.899999976158142,
+          "exportMs": 3.5,
+          "bytes": 37461
+        },
+        {
+          "plus": false,
+          "finishMs": 6.200000047683716,
+          "exportMs": 3.6999999284744263,
+          "bytes": 30990
+        }
+      ],
+      "kernelCount": 0,
+      "gpuTypes": [],
+      "heartbeat": {
+        "maxGap": 20.700000047683716,
+        "ticks": 14
+      }
+    },
+    {
+      "file": "04-compressed.jpg",
+      "w": 96,
+      "h": 64,
+      "ow": 192,
+      "oh": 128,
+      "tiles": 1,
+      "location": "gpu-buffer",
+      "inferenceMs": 257.7000000476837,
+      "inferenceTotalMs": 261.39999997615814,
+      "totalMs": 287.39999997615814,
+      "finalResults": [
+        {
+          "plus": true,
+          "finishMs": 5.399999976158142,
+          "exportMs": 3.399999976158142,
+          "bytes": 45246
+        },
+        {
+          "plus": false,
+          "finishMs": 4.600000023841858,
+          "exportMs": 3.799999952316284,
+          "bytes": 41280
+        }
+      ],
+      "kernelCount": 0,
+      "gpuTypes": [],
+      "heartbeat": {
+        "maxGap": 20.700000047683716,
+        "ticks": 15
+      }
+    },
+    {
+      "file": "05-landscape.png",
+      "w": 96,
+      "h": 64,
+      "ow": 192,
+      "oh": 128,
+      "tiles": 1,
+      "location": "gpu-buffer",
+      "inferenceMs": 263.2999999523163,
+      "inferenceTotalMs": 267,
+      "totalMs": 295.7999999523163,
+      "finalResults": [
+        {
+          "plus": true,
+          "finishMs": 4.899999976158142,
+          "exportMs": 3.899999976158142,
+          "bytes": 42736
+        },
+        {
+          "plus": false,
+          "finishMs": 7.400000095367432,
+          "exportMs": 4.199999928474426,
+          "bytes": 34934
+        }
+      ],
+      "kernelCount": 0,
+      "gpuTypes": [],
+      "heartbeat": {
+        "maxGap": 20.5,
+        "ticks": 14
+      }
+    },
+    {
+      "file": "06-orient6.jpg",
+      "w": 64,
+      "h": 96,
+      "ow": 128,
+      "oh": 192,
+      "tiles": 1,
+      "location": "gpu-buffer",
+      "inferenceMs": 257.89999997615814,
+      "inferenceTotalMs": 264.5,
+      "totalMs": 301.5,
+      "finalResults": [
+        {
+          "plus": true,
+          "finishMs": 9.100000023841858,
+          "exportMs": 4.600000023841858,
+          "bytes": 41964
+        },
+        {
+          "plus": false,
+          "finishMs": 6.299999952316284,
+          "exportMs": 3.5,
+          "bytes": 37053
+        }
+      ],
+      "kernelCount": 0,
+      "gpuTypes": [],
+      "heartbeat": {
+        "maxGap": 20.800000071525574,
+        "ticks": 15
+      }
+    },
+    {
+      "file": "practical-landscape.jpg",
+      "w": 960,
+      "h": 640,
+      "ow": 3840,
+      "oh": 2560,
+      "tiles": 12,
+      "location": "gpu-buffer",
+      "inferenceMs": 16285.00000011921,
+      "inferenceTotalMs": 16579.799999952316,
+      "totalMs": 20312,
+      "finalResults": [
+        {
+          "plus": true,
+          "finishMs": 2918.2999999523163,
+          "exportMs": 247.80000007152557,
+          "bytes": 1517957
+        }
+      ],
+      "kernelCount": 0,
+      "gpuTypes": [],
+      "heartbeat": {
+        "maxGap": 24.699999928474426,
+        "ticks": 1016
+      }
+    }
+  ],
+  "negatives": {
+    "modelUnavailable": {
+      "error": "Error: Error: Model asset unavailable; retry online\n    at init (http://127.0.0.1:8176/worker.mjs:20:103)\n    at async self.onmessage (http://127.0.0.1:8176/worker.mjs:57:83)"
+    },
+    "recoverModel": {
+      "ok": true,
+      "device": {
+        "vendor": "nvidia",
+        "architecture": "pascal",
+        "device": "",
+        "description": "",
+        "maxBuffer": 2147483648,
+        "maxStorageBufferBindingSize": 2147483644,
+        "isFallbackAdapter": false
+      }
+    },
+    "offlineNavigation": {
+      "error": "Error: page.goto: net::ERR_INTERNET_DISCONNECTED at http://127.0.0.1:8176/\nCall log:\n\u001b[2m  - navigating to \"http://127.0.0.1:8176/\", waiting until \"load\"\u001b[22m\n"
+    },
+    "offlineRecovered": true
+  },
+  "coldInit": {
+    "info": {
+      "vendor": "nvidia",
+      "architecture": "pascal",
+      "device": "",
+      "description": "",
+      "maxBuffer": 2147483648,
+      "maxStorageBufferBindingSize": 2147483644,
+      "isFallbackAdapter": false
+    },
+    "modelFetchMs": 232.39999997615814,
+    "modelBytes": 67052869,
+    "sessionInitMs": 2990.7999999523163,
+    "initTotalMs": 3515.0999999046326
+  },
+  "warmInit": {
+    "info": {
+      "vendor": "nvidia",
+      "architecture": "pascal",
+      "device": "",
+      "description": "",
+      "maxBuffer": 2147483648,
+      "maxStorageBufferBindingSize": 2147483644,
+      "isFallbackAdapter": false
+    },
+    "modelFetchMs": null,
+    "modelBytes": 67052869,
+    "sessionInitMs": 1584.7000000476837,
+    "initTotalMs": 1630.7000000476837
+  },
+  "peakRssKb": 1944632,
+  "rssSamples": 54,
+  "peakByPhase": {
+    "page startup": 402324,
+    "cold": 903212,
+    "warm": 1057220,
+    "01-portrait.png": 999784,
+    "03-small-text.png": 1012528,
+    "05-landscape.png": 1018280,
+    "practical-landscape.jpg": 1785048,
+    "unavailable-model": 1471260,
+    "recover-model": 1944632
+  },
+  "dedicatedGpuPeakBytes": null,
+  "memoryErrors": []
+}

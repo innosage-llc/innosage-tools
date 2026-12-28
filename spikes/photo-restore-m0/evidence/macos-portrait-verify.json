@@ -1,0 +1,19 @@
+{
+  "size": [
+    2560,
+    3840
+  ],
+  "mode": "RGB",
+  "topLeft": [
+    225,
+    23,
+    13
+  ],
+  "bottomRight": [
+    20,
+    59,
+    225
+  ],
+  "sha256": "0b72ccdafa07d04a3f9e0b3313301ed307d7335f0a1337cf594bd8a04e06aec2",
+  "expectedOrientation": true
+}

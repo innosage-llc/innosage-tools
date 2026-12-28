@@ -1,0 +1,158 @@
+[
+  {
+    "file": "01-portrait_2x_Natural.png",
+    "dimensions": [
+      192,
+      128
+    ],
+    "reference_sha256": "ac63a0e2542193fa64d33a35cb66acf1aeb8655892a796a7051789f33d8016bc",
+    "browser_sha256": "db94a95555cb2231aa685d045c8578b6fe18e7558afa27f15b01f59c81fba681",
+    "rgb_mae": 1.6794,
+    "psnr_db": 32.014,
+    "p99_abs_error": 37,
+    "max_abs_error": 79
+  },
+  {
+    "file": "01-portrait_2x_Plus.png",
+    "dimensions": [
+      192,
+      128
+    ],
+    "reference_sha256": "1f5233e9b6ea24a1d746a431850351288ed2f6bf73c2de9e838a3a4273a794da",
+    "browser_sha256": "0aca8f5c629582666cdfce699d739397a7a722d50507aeb020bfecf40c8ba668",
+    "rgb_mae": 1.7814,
+    "psnr_db": 32.171,
+    "p99_abs_error": 38,
+    "max_abs_error": 81
+  },
+  {
+    "file": "02-texture_2x_Natural.png",
+    "dimensions": [
+      192,
+      128
+    ],
+    "reference_sha256": "68f4de08c95a6d6b06eea39adc45d4ff16d3e679948df045b847f57f4a8325e5",
+    "browser_sha256": "86ed593c78cfe79715b20ddd0e9bce7938e95aac26f80279973a3d98f218a3a9",
+    "rgb_mae": 5.8244,
+    "psnr_db": 30.725,
+    "p99_abs_error": 20,
+    "max_abs_error": 31
+  },
+  {
+    "file": "02-texture_2x_Plus.png",
+    "dimensions": [
+      192,
+      128
+    ],
+    "reference_sha256": "450bf16d42cdc23f925c8c276d39ffa6309022672008268a36abfdf41ee5e82e",
+    "browser_sha256": "c784eec8998284f0363ac7ca4e2578371f421b0b2ae5fc5d972de33e9996e465",
+    "rgb_mae": 5.4985,
+    "psnr_db": 30.671,
+    "p99_abs_error": 22,
+    "max_abs_error": 38
+  },
+  {
+    "file": "03-small-text_2x_Natural.png",
+    "dimensions": [
+      192,
+      128
+    ],
+    "reference_sha256": "27d41bea8812150490573d2e51f498c882897c59c295b71339752b0ed7aa232c",
+    "browser_sha256": "579b4dbf5ccfda8027090292f59e9fcd35b2c75c9eb290293e4b5b5651ad2b89",
+    "rgb_mae": 2.6839,
+    "psnr_db": 29.4,
+    "p99_abs_error": 43,
+    "max_abs_error": 84
+  },
+  {
+    "file": "03-small-text_2x_Plus.png",
+    "dimensions": [
+      192,
+      128
+    ],
+    "reference_sha256": "0e2d631e1470ce1f9282d552016ed4fdacd21ac7fd332bdcb4c5a555981a1458",
+    "browser_sha256": "d7a9e125a3dabbdd991e2f434de6658e97ed0ba46d06b64a662791a486c4a30e",
+    "rgb_mae": 2.8379,
+    "psnr_db": 29.132,
+    "p99_abs_error": 46,
+    "max_abs_error": 85
+  },
+  {
+    "file": "04-compressed_2x_Natural.png",
+    "dimensions": [
+      192,
+      128
+    ],
+    "reference_sha256": "1705c5919f2ca5b1be04a55917bdc77a8a2f17eec204dbcac179df15fb27e6c7",
+    "browser_sha256": "2727c033e218681ba6c91527da5da05361b94e9e696c521e5d8a6ad4b637c654",
+    "rgb_mae": 1.4282,
+    "psnr_db": 37.248,
+    "p99_abs_error": 17,
+    "max_abs_error": 43
+  },
+  {
+    "file": "04-compressed_2x_Plus.png",
+    "dimensions": [
+      192,
+      128
+    ],
+    "reference_sha256": "78d406c1ab20b79101532bec13cd1d47ccdfba2b196561bff106e46a86721e22",
+    "browser_sha256": "ab2db189ebe086586f850c7c8a9713e1536531d185b95f9969abc4bbdee94601",
+    "rgb_mae": 1.3357,
+    "psnr_db": 36.718,
+    "p99_abs_error": 19,
+    "max_abs_error": 52
+  },
+  {
+    "file": "05-landscape_2x_Natural.png",
+    "dimensions": [
+      192,
+      128
+    ],
+    "reference_sha256": "eb3107766deba641d50dec59aa310a27f7d4b4bba369daf8af1fcfe55aa9dbc3",
+    "browser_sha256": "a6064215c185d68c3d83adc90cf818d92e8b901653768ece2bd78dbcceaad152",
+    "rgb_mae": 1.2032,
+    "psnr_db": 35.581,
+    "p99_abs_error": 24,
+    "max_abs_error": 54
+  },
+  {
+    "file": "05-landscape_2x_Plus.png",
+    "dimensions": [
+      192,
+      128
+    ],
+    "reference_sha256": "3364e1fe42a81fe4ed92e31437c644b50a8602901181b93c7ca9309e8e8a56c3",
+    "browser_sha256": "5e3a24ad8d44dbf762d8a479aa5f3fea41b271578d3fbba56875eb86a47f21c7",
+    "rgb_mae": 1.2343,
+    "psnr_db": 35.548,
+    "p99_abs_error": 25,
+    "max_abs_error": 56
+  },
+  {
+    "file": "06-orient6_2x_Natural.png",
+    "dimensions": [
+      128,
+      192
+    ],
+    "reference_sha256": "9f713a3f5074d10537f7912e9b444aabf154b1d00e708182a2bf13e4e419afda",
+    "browser_sha256": "5d7285f9728f541937d8988ba56e1cc5f52acbd1f460bb230fcf4e2e7523d5f6",
+    "rgb_mae": 1.0587,
+    "psnr_db": 37.821,
+    "p99_abs_error": 19,
+    "max_abs_error": 45
+  },
+  {
+    "file": "06-orient6_2x_Plus.png",
+    "dimensions": [
+      128,
+      192
+    ],
+    "reference_sha256": "f577850fe8530abce9b9640ca8a1156b631e793b4feb1b327872983d75590ac9",
+    "browser_sha256": "282020963e65bf37dcd46eb0d0a9c2bc25500838df821ce5486534410d51b7c6",
+    "rgb_mae": 1.02,
+    "psnr_db": 37.478,
+    "p99_abs_error": 20,
+    "max_abs_error": 53
+  }
+]

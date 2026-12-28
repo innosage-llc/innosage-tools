@@ -1,0 +1,306 @@
+{
+  "browser": "159.0.8154.113",
+  "platform": "darwin",
+  "requests": [
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/main.mjs",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/worker.mjs",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/node_modules/onnxruntime-web/dist/ort.webgpu.min.mjs",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/finish.mjs",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/x4plus.onnx",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.asyncify.mjs",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.asyncify.wasm",
+      "allowed": true
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:8176/",
+      "allowed": true
+    }
+  ],
+  "violations": [],
+  "warnings": [],
+  "tests": [
+    {
+      "file": "01-portrait.png",
+      "w": 96,
+      "h": 64,
+      "ow": 192,
+      "oh": 128,
+      "tiles": 1,
+      "location": "gpu-buffer",
+      "inferenceMs": 130.30000001192093,
+      "inferenceTotalMs": 132.80000001192093,
+      "totalMs": 166.69999998807907,
+      "finalResults": [
+        {
+          "plus": true,
+          "finishMs": 8.900000005960464,
+          "exportMs": 2.699999988079071,
+          "bytes": 40819
+        },
+        {
+          "plus": false,
+          "finishMs": 4.200000017881393,
+          "exportMs": 2.399999976158142,
+          "bytes": 33037
+        }
+      ],
+      "kernelCount": 0,
+      "gpuTypes": [],
+      "heartbeat": {
+        "maxGap": 20.80000001192093,
+        "ticks": 8
+      }
+    },
+    {
+      "file": "02-texture.png",
+      "w": 96,
+      "h": 64,
+      "ow": 192,
+      "oh": 128,
+      "tiles": 1,
+      "location": "gpu-buffer",
+      "inferenceMs": 92.40000000596046,
+      "inferenceTotalMs": 93.2000000178814,
+      "totalMs": 105.90000000596046,
+      "finalResults": [
+        {
+          "plus": true,
+          "finishMs": 2.300000011920929,
+          "exportMs": 1.9000000059604645,
+          "bytes": 67129
+        },
+        {
+          "plus": false,
+          "finishMs": 2.199999988079071,
+          "exportMs": 1.9000000059604645,
+          "bytes": 62621
+        }
+      ],
+      "kernelCount": 0,
+      "gpuTypes": [],
+      "heartbeat": {
+        "maxGap": 21.299999982118607,
+        "ticks": 5
+      }
+    },
+    {
+      "file": "03-small-text.png",
+      "w": 96,
+      "h": 64,
+      "ow": 192,
+      "oh": 128,
+      "tiles": 1,
+      "location": "gpu-buffer",
+      "inferenceMs": 92.2000000178814,
+      "inferenceTotalMs": 94.09999999403954,
+      "totalMs": 107,
+      "finalResults": [
+        {
+          "plus": true,
+          "finishMs": 2.2000000178813934,
+          "exportMs": 1.7999999821186066,
+          "bytes": 37491
+        },
+        {
+          "plus": false,
+          "finishMs": 2.4000000059604645,
+          "exportMs": 2.0999999940395355,
+          "bytes": 30959
+        }
+      ],
+      "kernelCount": 0,
+      "gpuTypes": [],
+      "heartbeat": {
+        "maxGap": 21.099999994039536,
+        "ticks": 6
+      }
+    },
+    {
+      "file": "04-compressed.jpg",
+      "w": 96,
+      "h": 64,
+      "ow": 192,
+      "oh": 128,
+      "tiles": 1,
+      "location": "gpu-buffer",
+      "inferenceMs": 92.10000002384186,
+      "inferenceTotalMs": 92.90000000596046,
+      "totalMs": 106.80000001192093,
+      "finalResults": [
+        {
+          "plus": true,
+          "finishMs": 2.4000000059604645,
+          "exportMs": 2,
+          "bytes": 45213
+        },
+        {
+          "plus": false,
+          "finishMs": 2.4000000059604645,
+          "exportMs": 2.4000000059604645,
+          "bytes": 41288
+        }
+      ],
+      "kernelCount": 0,
+      "gpuTypes": [],
+      "heartbeat": {
+        "maxGap": 20.80000001192093,
+        "ticks": 5
+      }
+    },
+    {
+      "file": "05-landscape.png",
+      "w": 96,
+      "h": 64,
+      "ow": 192,
+      "oh": 128,
+      "tiles": 1,
+      "location": "gpu-buffer",
+      "inferenceMs": 92.09999999403954,
+      "inferenceTotalMs": 93,
+      "totalMs": 105.59999999403954,
+      "finalResults": [
+        {
+          "plus": true,
+          "finishMs": 2.2000000178813934,
+          "exportMs": 1.699999988079071,
+          "bytes": 42779
+        },
+        {
+          "plus": false,
+          "finishMs": 2.0999999940395355,
+          "exportMs": 2,
+          "bytes": 34767
+        }
+      ],
+      "kernelCount": 0,
+      "gpuTypes": [],
+      "heartbeat": {
+        "maxGap": 20.700000017881393,
+        "ticks": 5
+      }
+    },
+    {
+      "file": "06-orient6.jpg",
+      "w": 64,
+      "h": 96,
+      "ow": 128,
+      "oh": 192,
+      "tiles": 1,
+      "location": "gpu-buffer",
+      "inferenceMs": 92.40000000596046,
+      "inferenceTotalMs": 93.09999999403954,
+      "totalMs": 104.90000000596046,
+      "finalResults": [
+        {
+          "plus": true,
+          "finishMs": 2,
+          "exportMs": 2,
+          "bytes": 42039
+        },
+        {
+          "plus": false,
+          "finishMs": 1.7999999821186066,
+          "exportMs": 1.9000000059604645,
+          "bytes": 37226
+        }
+      ],
+      "kernelCount": 0,
+      "gpuTypes": [],
+      "heartbeat": {
+        "maxGap": 20.700000017881393,
+        "ticks": 5
+      }
+    },
+    {
+      "file": "practical-landscape.jpg",
+      "w": 960,
+      "h": 640,
+      "ow": 3840,
+      "oh": 2560,
+      "tiles": 12,
+      "location": "gpu-buffer",
+      "inferenceMs": 4951.099999964237,
+      "inferenceTotalMs": 5031.9000000059605,
+      "totalMs": 6274.0999999940395,
+      "finalResults": [
+        {
+          "plus": true,
+          "finishMs": 1024.2000000178814,
+          "exportMs": 86.2999999821186,
+          "bytes": 1517980
+        }
+      ],
+      "kernelCount": 0,
+      "gpuTypes": [],
+      "heartbeat": {
+        "maxGap": 21.100000023841858,
+        "ticks": 314
+      }
+    }
+  ],
+  "coldInit": {
+    "info": {
+      "vendor": "apple",
+      "architecture": "metal-3",
+      "device": "",
+      "description": "",
+      "maxBuffer": 4294967292,
+      "maxStorageBufferBindingSize": 4294967292,
+      "isFallbackAdapter": false
+    },
+    "modelFetchMs": 33.79999998211861,
+    "modelBytes": 67052869,
+    "sessionInitMs": 799.8000000119209,
+    "initTotalMs": 868.5999999940395
+  },
+  "warmInit": {
+    "info": {
+      "vendor": "apple",
+      "architecture": "metal-3",
+      "device": "",
+      "description": "",
+      "maxBuffer": 4294967292,
+      "maxStorageBufferBindingSize": 4294967292,
+      "isFallbackAdapter": false
+    },
+    "modelFetchMs": null,
+    "modelBytes": 67052869,
+    "sessionInitMs": 445.80000001192093,
+    "initTotalMs": 452.90000000596046
+  },
+  "offlineNavigation": true,
+  "peakRssKb": 2248016,
+  "rssSamples": 17
+}
