@@ -111,7 +111,7 @@ test(`full LOCAL ${arm} official OAuth/MCP + hidden WASM Cut1[2,4]/Cut2[6,10]/by
         };
         cdp.on('Browser.downloadWillBegin',begin);cdp.on('Browser.downloadProgress',progress);
       });
-      await page.getByRole('button',{name:'Download cut MP4 video',exact:true}).click();
+      await page.getByRole('button',{name:'Download MP4',exact:true}).click();
       const filename=await finished;assert.equal(basename(filename),filename);
       const downloadedPath=join(downloads,filename);
       const bytes=await readFile(downloadedPath);
@@ -179,7 +179,7 @@ test(`full LOCAL ${arm} official OAuth/MCP + hidden WASM Cut1[2,4]/Cut2[6,10]/by
       await page.getByRole('button',{name:'Cut video segments',exact:true}).click();
       await page.getByRole('alert').filter({hasText:'Processing Error'}).waitFor();
       assert.equal(await page.locator('video').last().getAttribute('src'),previousPreview);
-      assert.equal(await page.getByRole('button',{name:'Download cut MP4 video',exact:true}).isEnabled(),true);
+      assert.equal(await page.getByRole('button',{name:'Download MP4',exact:true}).isEnabled(),true);
     }
     await page.getByRole('button',{name:'Undo cut and restore previous plan',exact:true}).click();
     const appRequests=requests.filter(r=>!r.path.startsWith('/authorize')&&r.sameOrigin);

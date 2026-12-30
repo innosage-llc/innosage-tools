@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/server';
 import { createMcpHandler, getMcpAuthContext } from 'agents/mcp/server';
 import { z } from 'zod';
+import { MAX_MUTE_RANGES } from '../../../../lib/video-scissors-audio.ts';
 import { boundedBody, exactObject } from '../http';
 import type { DEnv, ProjectAuth } from './types';
 
@@ -41,6 +42,16 @@ export function dMcpHandler(env: DEnv, props: Record<string, unknown>, origin: s
       inputSchema: z.object({ operationId: id, ...version, clips: z.array(z.object({ start: z.number(), end: z.number() }).strict()).min(1).max(20) }).strict(), _meta: security },
     async (input, context) => invoke('video:edit', context.http?.authInfo?.scopes, async auth => {
       const state = stateFor(auth), result = await state.admit(auth, { ...input, kind: 'cut' });
+      if (result?.state === 'queued') await notifyBestEffort(state, auth.project, auth.epoch);
+      return result ?? { error: 'STALE_OR_REJECTED' };
+    }));
+    server.registerTool('mute', {
+      description: 'Add silence to the current edit (whole video if no clips). Pass ranges: "all" or 1–20 {start,end} intervals in original-source seconds, start inclusive and end exclusive. Repeated clips inherit the same mask. Read getproject first; audioMode must be available and not pending. Poll status until completed, then preview/download the MP4 in the browser. No media is returned.',
+      inputSchema: z.object({ operationId: id, ...version, ranges: z.union([z.literal('all'),
+        z.array(z.object({ start: z.number().min(0).lt(300), end: z.number().positive().max(300) }).strict()).min(1).max(MAX_MUTE_RANGES)]) }).strict(),
+      _meta: security,
+    }, async (input, context) => invoke('video:edit', context.http?.authInfo?.scopes, async auth => {
+      const state = stateFor(auth), result = await state.admit(auth, { ...input, kind: 'mute' });
       if (result?.state === 'queued') await notifyBestEffort(state, auth.project, auth.epoch);
       return result ?? { error: 'STALE_OR_REJECTED' };
     }));

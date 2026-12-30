@@ -61,12 +61,20 @@ export default function VideoScissorsApp() {
     <VideoScissorsView
       remoteAvailable={remoteAvailable}
       frameOnly={snapshot.frameOnly}
+      diagnostics={snapshot.diagnostics}
       canCut={snapshot.canCut}
+      canMute={snapshot.canMute}
       fileName={snapshot.fileName}
       duration={snapshot.duration}
       originalUrl={snapshot.originalUrl}
       previewUrl={snapshot.previewUrl}
       segments={snapshot.segments}
+      mute={snapshot.mute}
+      audioPending={snapshot.audioPending}
+      videoPending={snapshot.videoPending}
+      renderedSegments={snapshot.renderedSegments}
+      renderedCoverSeconds={snapshot.renderedCoverSeconds}
+      onMuteChange={(mute) => { controller.setMute(mute, snapshot.sourceGeneration); }}
       busy={snapshot.busy}
       progress={snapshot.progress / 100}
       status={snapshot.status}

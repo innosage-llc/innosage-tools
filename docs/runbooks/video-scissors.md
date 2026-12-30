@@ -1,9 +1,10 @@
 # Video Scissors local processing
 
-Video Scissors inspects and processes a user-selected MP4 entirely in the
-browser. The source is never modified. Clip intervals remain relative to the
-original source and are concatenated in the listed order. Every MP4 output is
-re-encoded as H.264/AAC; it is not lossless. The page does not send media to an
+Video Scissors inspects and processes a user-selected MP4 or MOV entirely in the
+browser. The source is never modified. Mute-only accepts eligible single-track QuickTime H.264 or HVC1 Main (8-bit) / Main 10 HLG (BT.2020 plus BT.2020 non-constant matrix, AAC) within 100 MB, 300 seconds, 4096 × 2160 pixels or portrait equivalent and 60 fps. This path copies original video packets and verifies retained codec, pixel format, declared color, dimensions, rotation and browser playback before completion; no cuts, title cards or agent edits in this mode. Dolby Vision, PQ, and other unqualified HDR profiles remain preview/PNG-only when browser-playable. The local Source details disclosure explains eligibility and source characteristics without exposing media or storing the report. Supported edits use H.264 video with AAC audio, or QuickTime MOV with 16-bit PCM audio (signed little/big endian); exports remain MP4. Preview/PNG can fall back to the browser decoder for HEVC and other browser-playable MP4/MOV sources, but format alone does not unlock cut or mute. Clip intervals remain relative to the
+original source and are concatenated in the listed order. Cuts re-encode H.264/AAC.
+Audio-only edits copy the primary video packets and encode modified audio as
+AAC, which is lossy. The page does not send media to an
 API, account, storage service, analytics endpoint, or third-party CDN. The only
 runtime fetches are same-origin requests for the local FFmpeg JavaScript and
 compressed WebAssembly assets.
@@ -11,11 +12,60 @@ compressed WebAssembly assets.
 PNG frame capture is also browser-local and independent of MP4 editing history.
 See [frame export, timing and MCP-D qualification](video-scissors-frames.md).
 
+## Muting audio
+
+- Choose MP4 or MOV. **Video** and **Audio** are two tracks for the same source,
+  with one original-time playhead. Select a track or a region to edit it.
+  Split the selected video clip at the playhead or set its start/end (the clips
+  are the parts kept in the export). **Keep full video** clears trims.
+- **Mute track** silences the whole source; choose **Mute ranges** for only part.
+  Select a mute region, split it at the playhead, or drag the active region’s edges.
+  Focus an edge then press Arrow Left/Right for a 0.1-second change (Shift: 1 second),
+  or set start/end with **Use playhead** or exact seconds. Orange maps scheduled silence, not a waveform
+  or rendered sound. Touch and keyboard users can use the original timeline,
+  labeled buttons and numeric time inputs.
+- Choose **Apply mute** (or **Cut & mute** when trimming), play the edited
+  preview, then **Download MP4**. Switch Original/Edited to compare. Scrubbing
+  the original timeline always takes you to original-source time. Unapplied
+  changes block download. **Reset mute** and re-render to restore source audio;
+  **Undo** returns to the previous completed mask, clip plan and exact output.
+- If mute is unavailable, the audio panel shows the specific reason. Source
+  details show reported local format facts. PNG and ChatGPT are optional and use
+  their separate existing paths.
+- Browser workflow check: after `npm run build`, run
+  `node scripts/video-scissors-ux.e2e.mjs` (Mac, Chrome and FFmpeg).
+  It tests keyboard import/seek, play/pause, start/end, remove/reset, 390px and
+  1366px layouts, track selection/splitting, both mute outputs, original video packet hash and zero uploads.
+  The workspace adapts visual track/zone and playhead patterns from
+  [FrameCut](https://github.com/innosage-llc/framecut-web-editor),
+  [Diffusion Studio](https://github.com/diffusionstudio/editor),
+  [Kdenlive’s timeline](https://docs.kdenlive.org/en/user_interface/timeline.html) and
+  [LosslessCut’s marking workflow](https://github.com/mifi/lossless-cut/blob/master/docs/getting-started.md).
+  This editor still edits only the single selected source; it does not mix arbitrary tracks.
+- Up to 20 source-second intervals, start inclusive and end exclusive, rounded
+  to microseconds. Overlap and adjacency coalesce. The mask runs after audio
+  timestamp alignment and before clipping; repeated clips inherit it. AAC
+  encoding can soften edges; leave margin when removing sensitive words.
+  The primary video and first AAC stream are used, not alternate tracks.
+- With a matching MCP-D Worker only: check `tools/list` for `mute`, then
+  `getproject` for generation, version and audioMode. Missing or pending mode
+  means do not submit. Example arguments, replacing the version fields:
+  `{"operationId":"mute-1","generation":1,"version":1,"ranges":[{"start":1.25,"end":3}]}`.
+  Use `"ranges":"all"` for complete silence. Agent requests add to existing
+  silence, never restore it implicitly. Check `status` until completed; the user
+  previews and downloads locally. Audio mode is shared, not local mask values.
+  Old tool catalogs and the ordinary static site do not provide agent control.
+- For original MOV picker, edit-list delay, PCM-to-AAC and MP4 regressions, run `node scripts/video-scissors-mov.e2e.mjs` after `npm run build` on Mac with Chrome, `ffmpeg`, and `ffprobe`. It generates its own fixtures and leaves the source originals untouched.
+- Reproduce the local agent flow: after build, run `npm --prefix workers/video-scissors-mcp run test:d:browser`.
+  The synthetic local Worker/Chrome fixture checks consent, discovery, queue,
+  control-only transport, FFmpeg.wasm renders, decoded PCM, unchanged video
+  packet hashes (audio-only), undo, and revocation. This is not live deployment.
+
 ## Experimental #346 control boundary (local candidate only)
 
 The separate Worker candidate can serve this same export and capability-enable
 Gemini-authored connection/consent UI. Ordinary Pages has no such capability and
-keeps local Cut/Undo usable. Only this opt-in candidate sends bounded same-origin
+keeps local Cut/Mute/Undo usable. Only this opt-in candidate sends bounded same-origin
 control/auth metadata; never filenames, media, blob URLs or output bytes. This is
 not a zero-HTTP-body or zero-platform-telemetry claim. See
 [the Worker contract](../../workers/video-scissors-mcp/README.md) for exact scopes,
@@ -31,8 +81,8 @@ Browser-playable MP4s within 4096 × 4096 may be used for **Frame-only** PNG
 extraction; see the frame export runbook above. They never qualify for Cut on
 browser metadata alone.
 
-For MP4 Cut, sources must contain H.264 video and AAC audio. Video must have at most 1,920 × 1,080 pixels
-and 30 frames per second. Each plan contains 1–20 ordered clips, every range is
+For MP4 Cut or Mute, sources must contain H.264 video and AAC audio. Video must have at most 1,920 × 1,080 pixels
+and 30 frames per second. Each cut plan contains 1–20 ordered clips, every range is
 finite, positive, and within the original duration, and the combined output is
 at most 300 seconds. Metadata is read from FFmpeg's input log; the file suffix
 and browser MIME type are not treated as proof of its container or codecs.
@@ -48,7 +98,7 @@ stream or picture cannot rescue an unsupported real primary.
 
 The page retains the selected source and at most the current and immediately
 previous generated outputs in memory. Undo has exactly one level: it applies
-only to the latest completed cut and restores its previous plan and preview.
+only to the latest completed edit and restores its previous plan and preview.
 The first cut can be undone to the original; after two cuts, Undo restores the
 first output and cannot step back again. Each completion replaces the Undo
 snapshot and releases older output references. Accepted operation IDs remain

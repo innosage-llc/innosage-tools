@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { normalizeMute, sourceAudioFilter } from '../lib/video-scissors-audio.ts';
 import { COVER_PRESETS, localCoverTitle } from '../lib/video-scissors-covers.ts';
 import {
   VIDEO_SCISSORS_LIMITS,
@@ -10,6 +11,7 @@ import {
   validateMetadata,
   validateSourceSize,
   validateVideoClips,
+  verifyCopiedVideoDetails,
   videoScissorsFilter,
   type VideoClip,
   type VideoMetadata,
@@ -162,6 +164,109 @@ test('attached pictures before or after the primary stream do not become the vid
     [video, audio.replace('aac', 'mp3'), audio], [video, audio, audio.replace('aac', 'mp3')]]) {
     assert.throws(() => parseFfmpegMetadata(log(lines)), /supported MP4/);
   }
+});
+
+test('QuickTime MOV brand qualifies H.264 + 16-bit PCM, without loosening MP4 or HEVC editing', () => {
+  const makeLog = (brand: string, video: string, audio: string) => [
+    "Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'source.mp4':",
+    '  Metadata:',
+    `    major_brand     : ${brand}`,
+    '  Duration: 00:00:06.00, start: 0.000000',
+    `    Stream #0:0: Video: ${video}, yuv420p, 320x240, 24 fps`,
+    `    Stream #0:1: Audio: ${audio}, 48000 Hz, stereo`,
+  ].join('\n');
+  for (const audioCodec of ['aac', 'pcm_s16le','pcm_s16be']) {
+    const mov = parseFfmpegMetadata(makeLog('qt  ', 'h264', audioCodec));
+    assert.deepEqual(mov, {container:'quicktime', duration:6, width:320, height:240, framesPerSecond:24, videoCodec:'h264', audioCodec});
+    validateMetadata(mov);
+  }
+  assert.throws(() => parseFfmpegMetadata(makeLog('isom','h264','pcm_s16le')), /16-bit PCM audio in MOV/);
+  assert.throws(() => parseFfmpegMetadata(makeLog('qt  ','h264','pcm_s24le')), /16-bit PCM audio in MOV/);
+  assert.throws(() => parseFfmpegMetadata(makeLog('qt  ','hevc','aac')), /HEVC muting requires an HVC1/);
+});
+
+test('export replaces the original MOV suffix with muted MP4', async () => {
+  const {controller}=harness();
+  await controller.selectSource(file('camera.MOV'));
+  const {sourceGeneration,version}=controller.getSnapshot();
+  controller.setMute('all');
+  const now=controller.getSnapshot();
+  assert.equal(now.sourceGeneration,sourceGeneration);
+  assert.ok(now.version > version);
+  await controller.cut({operationId:'mute-mov',sourceGeneration,version:now.version});
+  assert.equal(controller.createDownload()?.fileName,'camera-muted.mp4');
+});
+
+test('verified 8-bit HVC1 QuickTime is mute-only; HDR and alternate tracks stay blocked', async () => {
+  const input = `Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'source.mp4':
+    major_brand : qt
+  Duration: 00:00:06.00, start: 0.000000
+    Stream #0:0: Video: hevc (Main) (hvc1 / 0x31637668), yuv420p(tv, progressive), 320x240, 24 fps
+    Stream #0:1: Audio: aac (LC), 48000 Hz, stereo
+`;
+  const hevc = parseFfmpegMetadata(input);
+  assert.equal(hevc.videoCodec, 'hevc');
+  for (const invalid of [input.replace('hvc1','hev1'), input.replace('yuv420p','yuv420p10le'),
+    input.replace('progressive','smpte2084'), input.replace('qt','isom'),
+    input + '    Stream #0:2: Audio: aac (LC), 48000 Hz, stereo']) {
+    assert.throws(() => parseFfmpegMetadata(invalid), /not a supported MP4 or MOV for editing/);
+  }
+  const {controller,rendered}=harness({
+    inspect:async()=>hevc,
+    inspectBrowser:async()=>({duration:6,width:320,height:240}),
+    extractBrowserFrame:async()=>new Blob(['png'],{type:'image/png'}),
+  });
+  await controller.selectSource(file('iphone.mov'));
+  const ready=controller.getSnapshot();
+  assert.deepEqual([ready.canCut,ready.canMute,ready.frameOnly],[false,true,false]);
+  const cmd=(operationId: string)=>{
+    const {sourceGeneration,version}=controller.getSnapshot();
+    return {operationId,sourceGeneration,version};
+  };
+  assert.equal(controller.setSegments([{start:1,end:2}]),false);
+  assert.equal(controller.validateCutPlan([{start:1,end:2}]),false);
+  assert.equal(rendered.length,0);
+  controller.setMute('all');
+  await controller.cut(cmd('mute-iphone'));
+  assert.equal(controller.createDownload()?.fileName,'iphone-muted.mp4');
+  assert.deepEqual(rendered,[[]]);
+});
+
+test('source diagnostics preserve local media facts and report a specific reason for unavailable mute', async () => {
+  const input = [
+    "Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'source.mp4':",
+    '    major_brand : qt',
+    '  Duration: 00:00:06.00, start: 0.000000',
+    '    Stream #0:0: Video: hevc (Main 10) (hvc1 / 0x31637668), yuv420p10le(tv, bt2020nc/bt2020/arib-std-b67, progressive), 3840x2160, 60 fps',
+    '      Display Matrix: rotation of 90.00 degrees',
+    '    Stream #0:1: Audio: aac (LC), 48000 Hz, mono',
+  ].join('\n');
+  const qualified = parseFfmpegMetadata(input, true);
+  validateMetadata(qualified);
+  assert.equal(qualified.details?.container,'QuickTime MOV');
+  assert.equal(qualified.details?.color,'HLG');
+  assert.equal(qualified.details?.bitDepth,10);
+  assert.equal(qualified.details?.rotation,90);
+  verifyCopiedVideoDetails(qualified.details!,{...qualified.details!,container:'MP4-family'});
+  assert.throws(()=>verifyCopiedVideoDetails(qualified.details!,{...qualified.details!,colorSignature:'tv/bt709'}),/metadata changed/);
+  assert.throws(()=>verifyCopiedVideoDetails(qualified.details!,{...qualified.details!,rotation:0}),/metadata changed/);
+  assert.throws(()=>verifyCopiedVideoDetails({...qualified.details!,colorSignature:null},{...qualified.details!,colorSignature:null}),/metadata changed/);
+  assert.throws(()=>parseFfmpegMetadata(input.replace('tv, bt2020nc/bt2020/arib-std-b67, progressive','missing tuple, arib-std-b67, progressive'),true),/not qualified/);
+  assert.throws(()=>verifyCopiedVideoDetails({...qualified.details!,rotation:null},{...qualified.details!,rotation:null}),/metadata changed/);
+  assert.throws(()=>validateMetadata({...qualified,framesPerSecond:61}),/no more than 60/);
+  assert.throws(()=>validateMetadata({...qualified,height:2161}),/4096/);
+  const {controller}=harness({
+    inspect:async()=>parseFfmpegMetadata(input + '\n        DOVI configuration record: profile: 8',true),
+    inspectBrowser:async()=>({duration:6,width:2160,height:3840}),
+    extractBrowserFrame:async()=>new Blob(['png'],{type:'image/png'}),
+  });
+  await controller.selectSource(file('dolby.mov',12345));
+  const snapshot=controller.getSnapshot();
+  assert.equal(snapshot.frameOnly,true);
+  assert.equal(snapshot.canMute,false);
+  assert.match(snapshot.diagnostics?.blocked ?? '',/Dolby Vision MOV/);
+  assert.deepEqual([snapshot.diagnostics?.video,snapshot.diagnostics?.audio,snapshot.diagnostics?.width,snapshot.diagnostics?.height,snapshot.diagnostics?.fps,snapshot.diagnostics?.bytes],
+    ['hevc','aac',3840,2160,60,12345]);
 });
 
 test('clip validation keeps original-relative order and enforces every range and output bound', () => {
@@ -449,7 +554,7 @@ test('browser-decoded portrait 2160×3842 is Frame-only; Cut/cover/segments rema
   await h.controller.selectSource(file());
   assert.equal(h.controller.getSnapshot().frameOnly, true);
   assert.equal(h.controller.getSnapshot().canCut, false);
-  assert.match(h.controller.getSnapshot().status, /Frame-only.*PNG.*H.264\/AAC/);
+  assert.match(h.controller.getSnapshot().status, /Frame-only.*PNG.*H.264 video with AAC/);
   assert.equal(h.controller.setSegments([{ start: 0, end: 1 }]), false);
   await h.controller.cut(command(h.controller, 'blocked-cut'));
   await h.controller.applyCoverPreset(command(h.controller, 'blocked-cover'), 'sage-mist');
@@ -553,4 +658,86 @@ test('late native probe after source replacement is stale; cancelled native fram
   h.controller.cancel(); pending.resolve(new Blob(['late'], { type: 'image/png' })); await task;
   assert.equal(h.controller.getOperationStatus('cancel-native'), 'cancelled'); assert.equal(h.controller.createFrameDownload()!.blob, good);
   h.controller.dispose();
+});
+
+test('mute ranges are bounded original-source seconds with deterministic unions', () => {
+  assert.deepEqual(normalizeMute([{ start: 2, end: 3 }, { start: 0, end: 1 },
+    { start: 1, end: 2.2 }, { start: 2.1, end: 3 }, { start: 4.32, end: 5 }], 5),
+  [{ start: 0, end: 3 }, { start: 4.32, end: 5 }]);
+  for (const [start, end] of [[NaN, 1], [-1, 2], [0, Infinity], [3, 3], [1, 0], [2, 2.00000001], [3, 5.01]]) {
+    assert.throws(() => normalizeMute([{ start, end }], 5));
+  }
+  assert.throws(() => normalizeMute(Array(21).fill({ start: 0, end: 1 }), 5));
+});
+
+test('stereo gate is sample-accurate, including first and last samples, before AAC encoding', context => {
+  const filter = sourceAudioFilter([{ start: 0, end: 0.001 }, { start: 0.123, end: 0.789 }, { start: 0.999, end: 1 }]);
+  const result = spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'aevalsrc=0.25|-0.5:s=48000:d=1',
+    '-af', filter, '-f', 'f32le', 'pipe:1']);
+  if ((result.error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') {
+    context.skip('Native FFmpeg unavailable; run the browser/WASM fixture.'); return;
+  }
+  assert.equal(result.status, 0, result.stderr.toString());
+  assert.equal(result.stdout.length, 48000 * 8);
+  for (let n = 0; n < 48000; n++) {
+    const gated = n < 48 || (n >= 5904 && n < 37872) || n >= 47952;
+    assert.equal(result.stdout.readFloatLE(8 * n), gated ? 0 : 0.25);
+    assert.equal(result.stdout.readFloatLE(8 * n + 4), gated ? 0 : -0.5);
+  }
+});
+
+test('pending masks cannot export old audio; re-cuts, undo and replacement use the correct mask', async () => {
+  const { controller: c } = harness();
+  await select(c);
+  const mask = [{ start: 4, end: 6 }];
+  c.setMute(mask);
+  await c.cut(command(c, 'mute-alone'));
+  const originalMute = c.createDownload();
+  assert.equal(originalMute?.fileName, 'fixture-muted.mp4');
+  assert.deepEqual(c.getSnapshot().segments, []);
+  c.setMute([{ start: NaN, end: 6 }]);
+  await c.cut(command(c, 'invalid'));
+  assert.match(c.getSnapshot().error!, /mute range/);
+  assert.equal(c.createDownload(), null);
+  c.setMute(mask);
+  assert.equal(c.createDownload()?.blob, originalMute?.blob);
+  c.setSegments([{ start: 30, end: 35 }]);
+  await c.cut(command(c, 'recut'));
+  assert.equal(c.getOperationStatus('recut'), 'completed');
+  assert.deepEqual(c.getSnapshot().mute, mask);
+  c.setMute('all');
+  await c.cut(command(c, 'mute-all'));
+  assert.ok(c.undo(command(c, 'undo-mute')));
+  assert.deepEqual(c.getSnapshot().mute, mask);
+  await select(c, file('new.mp4'));
+  assert.deepEqual(c.getSnapshot().mute, []);
+  assert.equal(c.createDownload(), null);
+  c.dispose();
+});
+
+
+test('blocks stale cut downloads, then renders full source with the existing mute', async () => {
+  const {controller, rendered} = harness();
+  await select(controller);
+  controller.setSegments([{start:2,end:4}]);
+  controller.setMute([{start:2.5,end:3}]);
+  await controller.cut(command(controller,'cut-two'));
+  const lastRendered = controller.getSnapshot().previewUrl;
+  assert.ok(controller.createDownload());
+  assert.deepEqual(controller.getSnapshot().renderedSegments,[{start:2,end:4}]);
+  controller.setSegments([{start:2,end:5}]);
+  assert.equal(controller.getSnapshot().videoPending,true);
+  assert.equal(controller.getSnapshot().previewUrl,lastRendered);
+  assert.equal(controller.createDownload(),null);
+  controller.setSegments([]);
+  assert.equal(controller.createDownload(),null);
+  await controller.cut(command(controller,'restore-full'));
+  assert.deepEqual(rendered.at(-1),[]);
+  assert.equal(controller.getSnapshot().videoPending,false);
+  assert.deepEqual(controller.getSnapshot().mute,[{start:2.5,end:3}]);
+  assert.ok(controller.createDownload());
+  assert.equal(controller.undo(command(controller,'undo-restored')),true);
+  assert.deepEqual(controller.getSnapshot().renderedSegments,[{start:2,end:4}]);
+  assert.ok(controller.createDownload());
+  controller.dispose();
 });

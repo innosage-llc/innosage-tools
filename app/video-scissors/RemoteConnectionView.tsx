@@ -195,13 +195,13 @@ export default function RemoteConnectionView({
         <div className="flex items-start gap-2">
           <Scissors size={14} className="text-zinc-400 shrink-0 mt-0.5" />
           <p>
-            <strong className="text-zinc-800">Local controls active:</strong> Local Cut and Undo buttons always work directly in your browser without requiring a remote connection.
+            <strong className="text-zinc-800">Local controls active:</strong> Local Cut, Mute and Undo buttons always work directly in your browser without requiring a remote connection.
           </p>
         </div>
         <div className="flex items-start gap-2">
           <ShieldCheck size={14} className="text-emerald-600 shrink-0 mt-0.5" />
           <p>
-            <strong className="text-zinc-800">Media-local privacy:</strong> Video files and frames never leave your computer. Remote connection only handles control instructions for 30-minute finite sessions.
+            <strong className="text-zinc-800">Media-local privacy:</strong> Video files and frames never leave your computer. Control commands and project metadata (including audio mode, not your local mute times) are exchanged during a 30-minute session.
           </p>
         </div>
       </div>
